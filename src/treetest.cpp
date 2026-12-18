@@ -90,11 +90,11 @@ static struct TreeNode *AddEntry(struct TreeNode *parent, BOOL drawer)
     snprintf(name, sizeof(name), drawer ? "Drawer %d" : "icon%d.info", serial);
     /* Drawers bold; icons try the other styles and colours in turn. */
     k = serial % 6;
-    return TreeInsert(tree, win, parent, TREE_SORTED, TNA_Label, name, TNA_Drawer, drawer,
-        TNA_UserData, serial,
-        TNA_Style, drawer ? FSF_BOLD : styles[k],
-        TNA_Color, drawer ? TNCOLOR_NONE : colors[k],
-        TNA_Pen, !drawer && k == 4 ? HIGHLIGHTTEXTPEN : -1);
+    return TreeInsert(tree, win, parent, TREE_SORTED, TRNA_Label, name, TRNA_Drawer, drawer,
+        TRNA_UserData, serial,
+        TRNA_Style, drawer ? FSF_BOLD : styles[k],
+        TRNA_Color, drawer ? TNCOLOR_NONE : colors[k],
+        TRNA_Pen, !drawer && k == 4 ? HIGHLIGHTTEXTPEN : -1);
 }
 
 /* A drawer opened for the first time: its children. */
@@ -117,7 +117,7 @@ static void Rename(struct TreeNode *n)
     if (n == NULL)
         return;
     snprintf(name, sizeof(name), "%s (renamed, with a longer label)", n->tn_Label);
-    TreeSetNode(tree, win, n, TNA_Label, name);
+    TreeSetNode(tree, win, n, TRNA_Label, name);
 }
 
 static void Event(uint32 ev, struct TreeNode *n, struct TreeNode *target)
@@ -250,7 +250,7 @@ static void Fill(void)
         AddEntry(NULL, TRUE);
     for (i = 0; i < 5; i++)
         AddEntry(NULL, FALSE);
-    TreeInsert(tree, win, NULL, TREE_LAST, TNA_Label,
+    TreeInsert(tree, win, NULL, TREE_LAST, TRNA_Label,
         "An entry with a long label, to show the horizontal scroller.info");
 }
 

@@ -1173,7 +1173,7 @@ static void ApplyTags(struct TreeData *d, struct TreeNode *n, struct TagItem *ta
     {
         switch (tag->ti_Tag)
         {
-        case TNA_Label:
+        case TRNA_Label:
             if ((s = CopyString((CONST_STRPTR)tag->ti_Data)) != NULL)
             {
                 IExec->FreeVec(n->tn_Label);
@@ -1181,16 +1181,16 @@ static void ApplyTags(struct TreeData *d, struct TreeNode *n, struct TagItem *ta
                 n->tn_TextWidth = -1;
             }
             break;
-        case TNA_UserData:
+        case TRNA_UserData:
             n->tn_UserData = (APTR)tag->ti_Data;
             break;
-        case TNA_Drawer:
+        case TRNA_Drawer:
             if (tag->ti_Data)
                 n->tn_Flags |= TNF_DRAWER;
             else
                 n->tn_Flags &= ~TNF_DRAWER;
             break;
-        case TNA_Open:
+        case TRNA_Open:
             if (tag->ti_Data)
                 n->tn_Flags |= TNF_OPEN;
             else
@@ -1200,20 +1200,20 @@ static void ApplyTags(struct TreeData *d, struct TreeNode *n, struct TagItem *ta
                     d->selected = n;
             }
             break;
-        case TNA_Loaded:
+        case TRNA_Loaded:
             if (tag->ti_Data)
                 n->tn_Flags |= TNF_LOADED;
             else
                 n->tn_Flags &= ~TNF_LOADED;
             break;
-        case TNA_Style:
+        case TRNA_Style:
             n->tn_Style = tag->ti_Data & (FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED);
             n->tn_TextWidth = -1;
             break;
-        case TNA_Pen:
+        case TRNA_Pen:
             n->tn_Pen = (int16)(int32)tag->ti_Data;
             break;
-        case TNA_Color:
+        case TRNA_Color:
             if (tag->ti_Data == TNCOLOR_NONE)
                 n->tn_Flags &= ~TNF_COLOR;
             else
@@ -1223,7 +1223,7 @@ static void ApplyTags(struct TreeData *d, struct TreeNode *n, struct TagItem *ta
             }
             ObtainColor(d, n);
             break;
-        case TNA_Image:
+        case TRNA_Image:
             n->tn_Image = (Object *)tag->ti_Data;
             n->tn_ImageWidth = n->tn_ImageHeight = 0;
             if (n->tn_Image != NULL)

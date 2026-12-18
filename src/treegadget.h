@@ -26,20 +26,20 @@
    The inline helpers at the end of this file wrap them.
      TREEM_INSERT  insert a node under parent (NULL: the root) after a node,
                    or TREE_FIRST, TREE_LAST, TREE_SORTED (drawers first, then
-                   by label without case). Tags: TNA_Label (copied),
-                   TNA_UserData, TNA_Drawer, TNA_Open, TNA_Loaded, TNA_Image,
-                   TNA_Style, TNA_Pen, TNA_Color (see Label styles).
+                   by label without case). Tags: TRNA_Label (copied),
+                   TRNA_UserData, TRNA_Drawer, TRNA_Open, TRNA_Loaded, TRNA_Image,
+                   TRNA_Style, TRNA_Pen, TRNA_Color (see Label styles).
                    Returns the node or NULL.
      TREEM_REMOVE  remove a node with all its children.
      TREEM_CLEAR   remove all children of a node (NULL: the whole tree).
      TREEM_SETNODE change a node: the same tags as TREEM_INSERT.
-                   TNA_Loaded FALSE asks for the children again on next open.
+                   TRNA_Loaded FALSE asks for the children again on next open.
      TREEM_MOVE    move a node (with its children) under another parent.
      TREEM_MAKEVISIBLE  open the node's parents and scroll it into view.
                    Returns FALSE (and opens nothing) if a parent is not
                    loaded.
      TREEM_GETEVENT  take the oldest mouse event (see Notification).
-     TREEM_FREEPENS  give back the palette pens of TNA_Color (see Label
+     TREEM_FREEPENS  give back the palette pens of TRNA_Color (see Label
                    styles); the next layout on a screen takes them again.
      TREEM_KEY     a raw key from the application's WMHI_RAWKEY: cursor
                    up/down move the selection (shift: a page), left closes
@@ -95,10 +95,10 @@
      when it is opened); remove the dragged entry instead.
 
    Label styles
-     TNA_Style: FSF_BOLD, FSF_ITALIC, FSF_UNDERLINED (soft styles of the
-     font, measured with them). TNA_Pen: a DrawInfo pen ID such as
-     HIGHLIGHTTEXTPEN, -1 for none. TNA_Color: an RGB colour 0x00RRGGBB
-     (the top byte 0; TNCOLOR_NONE for none), before TNA_Pen if both are
+     TRNA_Style: FSF_BOLD, FSF_ITALIC, FSF_UNDERLINED (soft styles of the
+     font, measured with them). TRNA_Pen: a DrawInfo pen ID such as
+     HIGHLIGHTTEXTPEN, -1 for none. TRNA_Color: an RGB colour 0x00RRGGBB
+     (the top byte 0; TNCOLOR_NONE for none), before TRNA_Pen if both are
      given. On a 16-, 24- or 32-bit screen it is drawn exactly. On a palette
      screen the class obtains the nearest shared pen (ObtainBestPen, at a
      layout on the application task) and releases it when the node goes or
@@ -109,7 +109,7 @@
      A selected entry keeps FILLTEXTPEN (and its style).
 
    Images
-     TNA_Image is an optional image object (imageclass) drawn before the
+     TRNA_Image is an optional image object (imageclass) drawn before the
      label, at most the row's height (the font's height plus 2) high.
 
    GA_Disabled
@@ -168,15 +168,15 @@ struct TreeNode
 #define TREEA_Quiet       (TREEA_Dummy + 11) /* ISG  BOOL: no drawing (many changes); FALSE redraws */
 
 /* Node tags (TREEM_INSERT, TREEM_SETNODE) */
-#define TNA_Label    (TREEA_Dummy + 101)  /* CONST_STRPTR, copied */
-#define TNA_UserData (TREEA_Dummy + 102)  /* APTR */
-#define TNA_Drawer   (TREEA_Dummy + 103)  /* BOOL */
-#define TNA_Open     (TREEA_Dummy + 104)  /* BOOL */
-#define TNA_Loaded   (TREEA_Dummy + 105)  /* BOOL */
-#define TNA_Image    (TREEA_Dummy + 106)  /* Object *, NULL for none; not disposed */
-#define TNA_Style    (TREEA_Dummy + 107)  /* uint32 FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED, 0 plain */
-#define TNA_Pen      (TREEA_Dummy + 108)  /* int32 DrawInfo pen ID (TEXTPEN...), -1: none */
-#define TNA_Color    (TREEA_Dummy + 109)  /* uint32 0xRRGGBB, TNCOLOR_NONE: none */
+#define TRNA_Label    (TREEA_Dummy + 101)  /* CONST_STRPTR, copied */
+#define TRNA_UserData (TREEA_Dummy + 102)  /* APTR */
+#define TRNA_Drawer   (TREEA_Dummy + 103)  /* BOOL */
+#define TRNA_Open     (TREEA_Dummy + 104)  /* BOOL */
+#define TRNA_Loaded   (TREEA_Dummy + 105)  /* BOOL */
+#define TRNA_Image    (TREEA_Dummy + 106)  /* Object *, NULL for none; not disposed */
+#define TRNA_Style    (TREEA_Dummy + 107)  /* uint32 FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED, 0 plain */
+#define TRNA_Pen      (TREEA_Dummy + 108)  /* int32 DrawInfo pen ID (TEXTPEN...), -1: none */
+#define TRNA_Color    (TREEA_Dummy + 109)  /* uint32 0xRRGGBB, TNCOLOR_NONE: none */
 
 #define TNCOLOR_NONE 0xFFFFFFFF
 
