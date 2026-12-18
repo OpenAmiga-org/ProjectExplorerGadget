@@ -15,6 +15,8 @@
 #include <graphics/gfx.h>
 #include <graphics/rastport.h>
 #include <graphics/text.h>
+#include <graphics/rpattr.h>
+#include <graphics/view.h>
 #include <intuition/intuition.h>
 #include <intuition/classes.h>
 #include <intuition/classusr.h>
@@ -80,6 +82,8 @@ struct TreeData
     int32 rowh, indent, visrows;
     struct DrawInfo *dri;
     struct Screen *scr;
+    BOOL truecolor;             /* RGB colours drawn directly */
+    struct Screen *penscr;      /* the screen tn_ColorPen pens are from */
 
     Object *frame, *vscroll, *hscroll, *activechild;
     struct TextFont *font;      /* used for the entries */
@@ -212,6 +216,43 @@ static void SetDepths(struct TreeNode *node, int16 depth)
         SetDepths(c, depth + 1);
 }
 
+/* Colours on a palette screen: a shared pen per coloured node, obtained
+   and released only on the application task (ObtainBestPen locks the
+   colour map). On a direct-mapped screen the colour is drawn as it is. */
+static void ReleaseColor(struct TreeData *d, struct TreeNode *n)
+{
+    if (n->tn_ColorPen >= 0 && d->penscr != NULL)
+        IGraphics->ReleasePen(d->penscr->ViewPort.ColorMap, n->tn_ColorPen);
+    n->tn_ColorPen = -1;
+}
+
+static void ObtainColor(struct TreeData *d, struct TreeNode *n)
+{
+    uint32 c = n->tn_Color;
+
+    ReleaseColor(d, n);
+    if (!(n->tn_Flags & TNF_COLOR) || d->penscr == NULL ||
+        IGraphics->GetBitMapAttr(d->penscr->RastPort.BitMap, BMA_DEPTH) > 8)
+        return;
+    n->tn_ColorPen = IGraphics->ObtainBestPen(d->penscr->ViewPort.ColorMap,
+        ((c >> 16) & 0xFF) * 0x01010101, ((c >> 8) & 0xFF) * 0x01010101, (c & 0xFF) * 0x01010101,
+        OBP_Precision, PRECISION_IMAGE, TAG_DONE);
+}
+
+static void ColorsFor(struct TreeData *d, struct TreeNode *node, BOOL obtain)
+{
+    struct TreeNode *c;
+
+    for (c = node->tn_First; c != NULL; c = c->tn_Next)
+    {
+        if (obtain)
+            ObtainColor(d, c);
+        else
+            ReleaseColor(d, c);
+        ColorsFor(d, c, obtain);
+    }
+}
+
 static void FreeChildren(struct TreeData *d, struct TreeNode *node)
 {
     struct TreeNode *c, *next;
@@ -220,6 +261,7 @@ static void FreeChildren(struct TreeData *d, struct TreeNode *node)
     {
         next = c->tn_Next;
         FreeChildren(d, c);
+        ReleaseColor(d, c);
         IExec->FreeVec(c->tn_Label);
         IExec->FreeVec(c);
         d->count--;
@@ -239,10 +281,20 @@ static int32 EntryWidth(struct TreeData *d, struct TreeNode *n)
 
 static void Measure(struct TreeData *d, struct TreeNode *n)
 {
-    if (d->font != NULL)
-        n->tn_TextWidth = IGraphics->TextLength(&d->measure, n->tn_Label, strlen(n->tn_Label));
-    else
+    struct TextExtent te;
+    uint32 len;
+
+    if (d->font == NULL)
+    {
         n->tn_TextWidth = -1;
+        return;
+    }
+    /* With the style: bold and italic are wider. */
+    len = strlen(n->tn_Label);
+    IGraphics->SetSoftStyle(&d->measure, n->tn_Style, IGraphics->AskSoftStyle(&d->measure));
+    IGraphics->TextExtent(&d->measure, n->tn_Label, len, &te);
+    IGraphics->SetSoftStyle(&d->measure, 0, IGraphics->AskSoftStyle(&d->measure));
+    n->tn_TextWidth = te.te_Extent.MaxX + 1 > te.te_Width ? te.te_Extent.MaxX + 1 : te.te_Width;
 }
 
 /* Measures the labels again (a new font) and finds the widest entry.
@@ -469,6 +521,16 @@ static void Layout(struct TreeData *d, struct Gadget *g, struct GadgetInfo *gi, 
         d->bb = frame.Height - 100 - d->bt;
     }
     d->scr = gi->gi_Screen;
+    d->truecolor = IGraphics->GetBitMapAttr(d->scr->RastPort.BitMap, BMA_DEPTH) > 8;
+    if (alloc && d->scr != d->penscr)
+    {
+        /* Pens of this screen (those of the old one go back: the
+           application frees them with TREEM_FREEPENS before that screen
+           can close, which sets penscr to NULL). */
+        ColorsFor(d, &d->root, FALSE);
+        d->penscr = d->scr;
+        ColorsFor(d, &d->root, TRUE);
+    }
     if (!d->ownfont)
         UseFont(d, d->dri->dri_Font);
     if (alloc || d->sbw == 0)
@@ -549,6 +611,7 @@ static void DrawEntry(struct TreeData *d, struct RastPort *rp, struct TreeNode *
     uint16 bg = pens[sel ? FILLPEN : BACKGROUNDPEN], fg = pens[sel ? FILLTEXTPEN : TEXTPEN];
     int32 x = ox + n->tn_Depth * d->indent, len, room;
     struct TextExtent te;
+    BOOL rgb = FALSE;
 
     Fill(rp, bg, fillx0, oy, fillx1, oy + d->rowh - 1);
     if (HasMark(n) && x >= clipl && x + d->indent - 1 <= clipr)
@@ -564,14 +627,36 @@ static void DrawEntry(struct TreeData *d, struct RastPort *rp, struct TreeNode *
     if (x < clipl || x > clipr || (len = strlen(n->tn_Label)) == 0)
         return;
     room = clipr - x + 1;
+    /* The label's own colour and style; the selection keeps its text pen
+       so that the label stays readable. */
+    IGraphics->SetAPen(rp, fg);
+    if (!sel && (n->tn_Flags & TNF_COLOR) && d->truecolor)
+    {
+        IGraphics->SetRPAttrs(rp, RPTAG_APenColor, 0xFF000000 | n->tn_Color, TAG_DONE);
+        rgb = TRUE;
+    }
+    else if (!sel && (n->tn_Flags & TNF_COLOR) && !d->truecolor && n->tn_ColorPen >= 0 && d->penscr == d->scr)
+        IGraphics->SetAPen(rp, n->tn_ColorPen);
+    else if (!sel && n->tn_Pen >= 0 && n->tn_Pen < d->dri->dri_NumPens)
+        IGraphics->SetAPen(rp, pens[n->tn_Pen]);
+    if (n->tn_Style != 0)
+        IGraphics->SetSoftStyle(rp, n->tn_Style, IGraphics->AskSoftStyle(rp));
     if (n->tn_TextWidth < 0 || n->tn_TextWidth > room)
         len = IGraphics->TextFit(rp, n->tn_Label, len, &te, NULL, 1, room, d->rowh);
-    if (len <= 0)
-        return;
-    IGraphics->SetAPen(rp, fg);
-    IGraphics->SetDrMd(rp, JAM1);
-    IGraphics->Move(rp, x, oy + 1 + rp->TxBaseline);
-    IGraphics->Text(rp, n->tn_Label, len);
+    if (len > 0)
+    {
+        IGraphics->SetDrMd(rp, JAM1);
+        IGraphics->Move(rp, x, oy + 1 + rp->TxBaseline);
+        IGraphics->Text(rp, n->tn_Label, len);
+    }
+    if (n->tn_Style != 0)
+        IGraphics->SetSoftStyle(rp, 0, IGraphics->AskSoftStyle(rp));
+    if (rgb)
+    {
+        /* Back to pens for what is drawn next. */
+        IGraphics->SetAPen(rp, fg);
+        rp->Flags &= ~RPF_USE_FGCOLOR;
+    }
 }
 
 static BOOL BufferUsable(struct TreeData *d)
@@ -1121,6 +1206,23 @@ static void ApplyTags(struct TreeData *d, struct TreeNode *n, struct TagItem *ta
             else
                 n->tn_Flags &= ~TNF_LOADED;
             break;
+        case TNA_Style:
+            n->tn_Style = tag->ti_Data & (FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED);
+            n->tn_TextWidth = -1;
+            break;
+        case TNA_Pen:
+            n->tn_Pen = (int16)(int32)tag->ti_Data;
+            break;
+        case TNA_Color:
+            if (tag->ti_Data == TNCOLOR_NONE)
+                n->tn_Flags &= ~TNF_COLOR;
+            else
+            {
+                n->tn_Flags |= TNF_COLOR;
+                n->tn_Color = tag->ti_Data & 0xFFFFFF;
+            }
+            ObtainColor(d, n);
+            break;
         case TNA_Image:
             n->tn_Image = (Object *)tag->ti_Data;
             n->tn_ImageWidth = n->tn_ImageHeight = 0;
@@ -1162,9 +1264,12 @@ static struct TreeNode *Insert(struct TreeData *d, struct tpInsert *msg)
     if ((n = (struct TreeNode *)Alloc(sizeof(*n))) == NULL)
         return NULL;
     n->tn_TextWidth = -1;
+    n->tn_Pen = -1;
+    n->tn_ColorPen = -1;
     ApplyTags(d, n, msg->tpi_Tags);
     if (n->tn_Label == NULL && (n->tn_Label = CopyString("")) == NULL)
     {
+        ReleaseColor(d, n);
         IExec->FreeVec(n);
         return NULL;
     }
@@ -1247,6 +1352,7 @@ static void Remove(struct TreeData *d, struct tpNode *msg)
     /* The rows must not hold it before it is freed. */
     RebuildRows(d);
     FreeChildren(d, n);
+    ReleaseColor(d, n);
     IExec->FreeVec(n->tn_Label);
     IExec->FreeVec(n);
     d->count--;
@@ -1712,6 +1818,14 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
         d->changing++;
         BARRIER();
         r = Key(d, (struct tpKey *)msg);
+        break;
+    case TREEM_FREEPENS:
+        d->changing++;
+        BARRIER();
+        ColorsFor(d, &d->root, FALSE);
+        d->penscr = NULL;
+        Redraw(d, ((struct tpNode *)msg)->tpn_GInfo, DRAW_LIST);
+        r = 0;
         break;
     case TREEM_GETEVENT:
         d->changing++;

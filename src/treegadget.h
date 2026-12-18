@@ -27,7 +27,8 @@
      TREEM_INSERT  insert a node under parent (NULL: the root) after a node,
                    or TREE_FIRST, TREE_LAST, TREE_SORTED (drawers first, then
                    by label without case). Tags: TNA_Label (copied),
-                   TNA_UserData, TNA_Drawer, TNA_Open, TNA_Loaded, TNA_Image.
+                   TNA_UserData, TNA_Drawer, TNA_Open, TNA_Loaded, TNA_Image,
+                   TNA_Style, TNA_Pen, TNA_Color (see Label styles).
                    Returns the node or NULL.
      TREEM_REMOVE  remove a node with all its children.
      TREEM_CLEAR   remove all children of a node (NULL: the whole tree).
@@ -38,6 +39,8 @@
                    Returns FALSE (and opens nothing) if a parent is not
                    loaded.
      TREEM_GETEVENT  take the oldest mouse event (see Notification).
+     TREEM_FREEPENS  give back the palette pens of TNA_Color (see Label
+                   styles); the next layout on a screen takes them again.
      TREEM_KEY     a raw key from the application's WMHI_RAWKEY: cursor
                    up/down move the selection (shift: a page), left closes
                    or goes to the parent, right opens or goes to the first
@@ -85,10 +88,25 @@
      non-drawer, onto the parent it is already in. TREEA_DropHook can
      refuse more: it is called with the tree as object and a struct
      TreeDropMsg as message, on Intuition's input task (same rules as
-     TREEM_NODEAT), and returns TRUE to allow.
+     TREEM_NODEAT), and returns TRUE to allow. It must call no method of
+     the tree.
      A drawer that is not loaded (TNF_LOADED clear) has not got its entries
      yet: insert or move nothing into it (the entry comes with the others
      when it is opened); remove the dragged entry instead.
+
+   Label styles
+     TNA_Style: FSF_BOLD, FSF_ITALIC, FSF_UNDERLINED (soft styles of the
+     font, measured with them). TNA_Pen: a DrawInfo pen ID such as
+     HIGHLIGHTTEXTPEN, -1 for none. TNA_Color: an RGB colour 0x00RRGGBB
+     (the top byte 0; TNCOLOR_NONE for none), before TNA_Pen if both are
+     given. On a 16-, 24- or 32-bit screen it is drawn exactly. On a palette
+     screen the class obtains the nearest shared pen (ObtainBestPen, at a
+     layout on the application task) and releases it when the node goes or
+     its colour changes. Those pens belong to the screen, so before the
+     screen can close while the gadget lives on (WM_CLOSE or iconify of its
+     window, a screen change) call TREEM_FREEPENS (TreeFreePens()); disposing
+     of the gadget frees them too, so dispose before the screen closes.
+     A selected entry keeps FILLTEXTPEN (and its style).
 
    Images
      TNA_Image is an optional image object (imageclass) drawn before the
@@ -124,11 +142,16 @@ struct TreeNode
     int16 tn_ImageHeight;
     int16 tn_Depth;               /* 0 for top-level entries */
     int16 tn_TextWidth;           /* private */
+    uint16 tn_Style;              /* FSF_BOLD, FSF_ITALIC, FSF_UNDERLINED */
+    int16 tn_Pen;                 /* DrawInfo pen ID, -1: TEXTPEN */
+    uint32 tn_Color;              /* 0xRRGGBB if TNF_COLOR */
+    int32 tn_ColorPen;            /* private */
 };
 
 #define TNF_DRAWER 0x0001         /* can have children */
 #define TNF_OPEN   0x0002         /* children shown */
 #define TNF_LOADED 0x0004         /* children were asked for */
+#define TNF_COLOR  0x0008         /* the label has its own colour, tn_Color */
 
 /* Attributes */
 #define TREEA_Dummy       (TAG_USER + 0x7E1000)
@@ -151,6 +174,11 @@ struct TreeNode
 #define TNA_Open     (TREEA_Dummy + 104)  /* BOOL */
 #define TNA_Loaded   (TREEA_Dummy + 105)  /* BOOL */
 #define TNA_Image    (TREEA_Dummy + 106)  /* Object *, NULL for none; not disposed */
+#define TNA_Style    (TREEA_Dummy + 107)  /* uint32 FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED, 0 plain */
+#define TNA_Pen      (TREEA_Dummy + 108)  /* int32 DrawInfo pen ID (TEXTPEN...), -1: none */
+#define TNA_Color    (TREEA_Dummy + 109)  /* uint32 0xRRGGBB, TNCOLOR_NONE: none */
+
+#define TNCOLOR_NONE 0xFFFFFFFF
 
 /* Events */
 #define TREEV_NONE     0
@@ -184,6 +212,7 @@ struct TreeNode
 #define TREEM_SCROLL      (TREEM_Dummy + 8)
 #define TREEM_NODEAT      (TREEM_Dummy + 9)
 #define TREEM_GETEVENT    (TREEM_Dummy + 10)
+#define TREEM_FREEPENS    (TREEM_Dummy + 11)  /* struct tpNode, node unused */
 
 struct tpInsert       /* TREEM_INSERT */
 {
@@ -194,7 +223,7 @@ struct tpInsert       /* TREEM_INSERT */
     struct TagItem *tpi_Tags;
 };
 
-struct tpNode         /* TREEM_REMOVE, TREEM_CLEAR, TREEM_MAKEVISIBLE */
+struct tpNode         /* TREEM_REMOVE, TREEM_CLEAR, TREEM_MAKEVISIBLE, TREEM_FREEPENS */
 {
     uint32 MethodID;
     struct GadgetInfo *tpn_GInfo;
@@ -314,6 +343,14 @@ static inline BOOL TreeMakeVisible(Object *tree, struct Window *win, struct Tree
     struct tpNode m = {TREEM_MAKEVISIBLE, NULL, node};
 
     return (BOOL)TreeMethod(tree, win, (Msg)&m);
+}
+
+/* Before the window closes or iconifies with the gadget kept (palette pens). */
+static inline void TreeFreePens(Object *tree, struct Window *win)
+{
+    struct tpNode m = {TREEM_FREEPENS, NULL, NULL};
+
+    TreeMethod(tree, win, (Msg)&m);
 }
 
 static inline BOOL TreeGetEvent(Object *tree, struct Window *win, struct TreeEvent *ev)

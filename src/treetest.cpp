@@ -7,6 +7,8 @@
 #include <string.h>
 #include <exec/types.h>
 #include <dos/dos.h>
+#include <graphics/modeid.h>
+#include <graphics/displayinfo.h>
 #include <intuition/intuition.h>
 #include <intuition/menuclass.h>
 #include <classes/window.h>
@@ -16,6 +18,7 @@
 #include <reaction/reaction_macros.h>
 #include <proto/exec.h>
 #include <proto/intuition.h>
+#include <proto/graphics.h>
 #include <proto/window.h>
 #include <proto/layout.h>
 #include <proto/button.h>
@@ -79,10 +82,19 @@ static struct TreeNode *AddEntry(struct TreeNode *parent, BOOL drawer)
 {
     char name[64];
 
+    static const uint32 styles[] = {0, FSF_ITALIC, FSF_UNDERLINED, 0, 0, FSF_BOLD | FSF_ITALIC};
+    static const uint32 colors[] = {TNCOLOR_NONE, TNCOLOR_NONE, TNCOLOR_NONE, 0xD02020, TNCOLOR_NONE, 0x2040D0};
+    int k;
+
     serial++;
     snprintf(name, sizeof(name), drawer ? "Drawer %d" : "icon%d.info", serial);
+    /* Drawers bold; icons try the other styles and colours in turn. */
+    k = serial % 6;
     return TreeInsert(tree, win, parent, TREE_SORTED, TNA_Label, name, TNA_Drawer, drawer,
-        TNA_UserData, serial);
+        TNA_UserData, serial,
+        TNA_Style, drawer ? FSF_BOLD : styles[k],
+        TNA_Color, drawer ? TNCOLOR_NONE : colors[k],
+        TNA_Pen, !drawer && k == 4 ? HIGHLIGHTTEXTPEN : -1);
 }
 
 /* A drawer opened for the first time: its children. */
@@ -242,8 +254,10 @@ static void Fill(void)
         "An entry with a long label, to show the horizontal scroller.info");
 }
 
-int main(void)
+/* treetest [PALETTE]: PALETTE opens the window on an 8-bit screen of its own. */
+int main(int argc, char **argv)
 {
+    struct Screen *scr = NULL;
     Class *cl;
     Object *wobj;
     uint32 sigmask = 0, result, code;
@@ -253,6 +267,24 @@ int main(void)
 
     if ((cl = InitTreeGadgetClass()) == NULL)
         return 20;
+    if (argc > 1 && strcasecmp(argv[1], "PALETTE") == 0)
+    {
+        /* SA_LikeWorkbench would take the Workbench's depth: a mode of 8 bits. */
+        static uint16 pens[] = {(uint16)~0};
+        uint32 id = IGraphics->BestModeID(BIDTAG_Depth, 8, BIDTAG_NominalWidth, 1024,
+            BIDTAG_NominalHeight, 768, TAG_DONE);
+
+        if (id != INVALID_ID)
+            scr = IIntuition->OpenScreenTags(NULL, SA_DisplayID, id, SA_Depth, 8,
+                SA_Width, 1024, SA_Height, 768, SA_Pens, pens, SA_SharePens, TRUE,
+                SA_Title, "treetest palette screen", SA_ShowTitle, TRUE, TAG_DONE);
+    }
+    if (argc > 1 && strcasecmp(argv[1], "PALETTE") == 0 && scr == NULL)
+    {
+        printf("treetest: could not open an 8-bit screen\n");
+        FreeTreeGadgetClass();
+        return 20;
+    }
     ctxmenu = MakeContextMenu();
     tree = (Object *)IIntuition->NewObject(cl, NULL, GA_ID, GID_TREE, GA_RelVerify, TRUE,
         TREEA_DropHook, &drophook, TAG_DONE);
@@ -267,6 +299,7 @@ int main(void)
         WA_ContextMenuHook, &ctxhook,
         WINDOW_BuiltInScroll, TRUE,
         WINDOW_Position, WPOS_CENTERSCREEN,
+        scr != NULL ? WA_CustomScreen : TAG_IGNORE, scr,
         WINDOW_Layout, VLayoutObject,
             LAYOUT_SpaceOuter, TRUE,
             LAYOUT_AddChild, HLayoutObject,
@@ -298,9 +331,14 @@ int main(void)
         if (ctxmenu != NULL)
             IIntuition->DisposeObject(ctxmenu);
         FreeTreeGadgetClass();
+        if (scr != NULL)
+            IIntuition->CloseScreen(scr);
         return 20;
     }
     Fill();
+    snprintf(text, sizeof(text), "Screen depth %lu. Right-click for the context menu",
+        (unsigned long)IGraphics->GetBitMapAttr(win->WScreen->RastPort.BitMap, BMA_DEPTH));
+    Status("%s%s", text, "");
     IIntuition->GetAttr(WINDOW_SigMask, wobj, &sigmask);
     while (!done)
     {
@@ -413,9 +451,14 @@ int main(void)
     snprintf(text, sizeof(text), "%lu context menu queries, last: where %lu, node %s",
         (unsigned long)hookcalls, (unsigned long)hookwhere, hooknode != NULL ? "set" : "none");
     printf("treetest: %s\n", text);
+    /* Here the gadget goes with the window anyway; an application that
+       keeps it past WM_CLOSE or iconify gives the palette pens back first. */
+    TreeFreePens(tree, win);
     IIntuition->DisposeObject(wobj);
     if (ctxmenu != NULL)
         IIntuition->DisposeObject(ctxmenu);
     FreeTreeGadgetClass();
+    if (scr != NULL)
+        IIntuition->CloseScreen(scr);  /* after the gadget: it held pens of it */
     return 0;
 }
