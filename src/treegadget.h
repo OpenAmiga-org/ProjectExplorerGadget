@@ -28,7 +28,8 @@
                    or TREE_FIRST, TREE_LAST, TREE_SORTED (drawers first, then
                    by label without case). Tags: TRNA_Label (copied),
                    TRNA_UserData, TRNA_Drawer, TRNA_Open, TRNA_Loaded, TRNA_Image,
-                   TRNA_Style, TRNA_Pen, TRNA_Color (see Label styles).
+                   TRNA_Style, TRNA_Pen, TRNA_Color (see Label styles),
+                   TRNA_Selected (see Multiple selection).
                    Returns the node or NULL.
      TREEM_REMOVE  remove a node with all its children.
      TREEM_CLEAR   remove all children of a node (NULL: the whole tree).
@@ -41,11 +42,15 @@
      TREEM_GETEVENT  take the oldest mouse event (see Notification).
      TREEM_FREEPENS  give back the palette pens of TRNA_Color (see Label
                    styles); the next layout on a screen takes them again.
-     TREEM_KEY     a raw key from the application's WMHI_RAWKEY: cursor
-                   up/down move the selection (shift: a page), left closes
-                   or goes to the parent, right opens or goes to the first
-                   child, Return/Enter is TREEV_ACTIVATE. Returns the
+     TREEM_KEY     a raw key and qualifier from the application's
+                   WMHI_RAWKEY (WINDOW_Qualifier): cursor up/down move the
+                   selection (Alt: a page; Shift: a page without
+                   multi-select, else it extends the selection), left
+                   closes or goes to the parent, right opens or goes to the
+                   first child, Return/Enter is TREEV_ACTIVATE, Space (multi-
+                   select) adds or takes out the current node. Returns the
                    TREEV_ event (TREEV_NONE: the key was not used).
+     TREEM_SELECT  change the selection (TreeSelect(), modes TREESEL_).
      TREEM_SCROLL  scroll by rows and pixels (for a wheel the application
                    handles itself).
      TREEM_NODEAT  the entry at window coordinates x, y. Safe to call from a
@@ -70,7 +75,8 @@
      TREEA_Event, TREEA_EventNode and TREEA_DropTarget only tell the latest.
      The gadget also sends OM_NOTIFY with GA_ID, TREEA_Event and
      TREEA_EventNode. TREEM_KEY returns its event instead (not queued).
-     TREEV_SELECT    a click selected TREEA_EventNode
+     TREEV_SELECT    a click changed the selection; TREEA_EventNode is the
+                     node clicked (after a Ctrl+click it may be unselected)
      TREEV_ACTIVATE  double-click, or Return in TREEM_KEY
      TREEV_EXPAND    a drawer was opened for the first time: insert its
                      children now (TREEM_INSERT with it as parent)
@@ -81,15 +87,45 @@
                      TREEA_DropTarget (NULL: the root). The tree is not
                      changed: move the files, then TREEM_MOVE.
 
+   Multiple selection (TREEA_MultiSelect, TRUE)
+     Every selected node has TNF_SELECTED; TREEA_Selected is the current
+     node (the last clicked or moved to), which may be unselected after a
+     Ctrl+click. Click: just that node. Ctrl+click: add or take out.
+     Shift+click: the shown rows from the anchor (the last plain or Ctrl
+     click) to it; Ctrl+Shift+click adds them. A click on a selected node
+     keeps the selection until the button is released without a drag, so
+     the whole selection can be dragged. Keys (TREEM_KEY): Shift+cursor
+     extends from the anchor, Space adds or takes out the current node,
+     Alt+cursor moves a page (also Shift+cursor without multi-select).
+     A drawer that closes takes the selected nodes inside out of the
+     selection and is selected itself instead.
+     Reading: TreeNextSelected(), TREEA_NumSelected. Setting:
+     TREEM_SELECT (TreeSelect(), modes TREESEL_), TRNA_Selected; setting
+     TREEA_Selected is TREESEL_ONLY (all others are taken out). A
+     TREEV_SELECT comes whenever a click or key changes the selection.
+     Hidden nodes (inside a closed drawer) are not selected: TRNA_Selected
+     and TREESEL_ADD/TOGGLE leave them out, and a node moved or inserted
+     into a closed drawer leaves the selection. Only TREEA_Selected and
+     TREESEL_ONLY take a hidden node (to show it with TreeMakeVisible()).
+     Without multi-select TNF_SELECTED marks the one selected node, and
+     TREEM_SELECT/TRNA_Selected select just that node.
+
    Drag and drop
      Dragging an entry onto a drawer entry, or onto the empty space below
      the last entry (the root), highlights the target if the drop is
      allowed. Never allowed: onto itself, into its own children, onto a
-     non-drawer, onto the parent it is already in. TREEA_DropHook can
+     non-drawer, onto the parent it is already in. With multi-select a
+     selected entry drags the whole selection (te_DragId not 0: take the
+     entries with TreeNextDropped()); then the drop is refused if the
+     target is one of them or inside one, or all are in it already. The
+     entries are marked when the drag starts, so take them when the
+     TREEV_DROP arrives: a later drag of some of them marks them anew.
+     TREEA_DropHook can
      refuse more: it is called with the tree as object and a struct
      TreeDropMsg as message, on Intuition's input task (same rules as
      TREEM_NODEAT), and returns TRUE to allow. It must call no method of
-     the tree.
+     the tree; TreeNextDraggedIn(tdm_Root, tdm_DragId, prev) gives the
+     dragged entries.
      A drawer that is not loaded (TNF_LOADED clear) has not got its entries
      yet: insert or move nothing into it (the entry comes with the others
      when it is opened); remove the dragged entry instead.
@@ -146,12 +182,14 @@ struct TreeNode
     int16 tn_Pen;                 /* DrawInfo pen ID, -1: TEXTPEN */
     uint32 tn_Color;              /* 0xRRGGBB if TNF_COLOR */
     int32 tn_ColorPen;            /* private */
+    uint32 tn_DragId;             /* private: see TreeNextDropped() */
 };
 
 #define TNF_DRAWER 0x0001         /* can have children */
 #define TNF_OPEN   0x0002         /* children shown */
 #define TNF_LOADED 0x0004         /* children were asked for */
 #define TNF_COLOR  0x0008         /* the label has its own colour, tn_Color */
+#define TNF_SELECTED 0x0010       /* in the selection */
 
 /* Attributes */
 #define TREEA_Dummy       (TAG_USER + 0x7E1000)
@@ -166,6 +204,8 @@ struct TreeNode
 #define TREEA_MinRows     (TREEA_Dummy + 9)  /* I..  rows in the minimum size, default 3 */
 #define TREEA_MinChars    (TREEA_Dummy + 10) /* I..  characters across, default 10 */
 #define TREEA_Quiet       (TREEA_Dummy + 11) /* ISG  BOOL: no drawing (many changes); FALSE redraws */
+#define TREEA_MultiSelect (TREEA_Dummy + 12) /* IS.  BOOL, default FALSE */
+#define TREEA_NumSelected (TREEA_Dummy + 13) /* ..G  uint32: nodes with TNF_SELECTED */
 
 /* Node tags (TREEM_INSERT, TREEM_SETNODE) */
 #define TRNA_Label    (TREEA_Dummy + 101)  /* CONST_STRPTR, copied */
@@ -177,6 +217,7 @@ struct TreeNode
 #define TRNA_Style    (TREEA_Dummy + 107)  /* uint32 FSF_BOLD | FSF_ITALIC | FSF_UNDERLINED, 0 plain */
 #define TRNA_Pen      (TREEA_Dummy + 108)  /* int32 DrawInfo pen ID (TEXTPEN...), -1: none */
 #define TRNA_Color    (TREEA_Dummy + 109)  /* uint32 0xRRGGBB, TNCOLOR_NONE: none */
+#define TRNA_Selected (TREEA_Dummy + 110)  /* BOOL: in the selection (single-select: the one) */
 
 #define TNCOLOR_NONE 0xFFFFFFFF
 
@@ -213,6 +254,14 @@ struct TreeNode
 #define TREEM_NODEAT      (TREEM_Dummy + 9)
 #define TREEM_GETEVENT    (TREEM_Dummy + 10)
 #define TREEM_FREEPENS    (TREEM_Dummy + 11)  /* struct tpNode, node unused */
+#define TREEM_SELECT      (TREEM_Dummy + 12)
+
+/* TREEM_SELECT modes */
+#define TREESEL_ONLY   0  /* just this node (NULL: none), it becomes current */
+#define TREESEL_ADD    1  /* add it, it becomes current */
+#define TREESEL_REMOVE 2  /* take it out */
+#define TREESEL_TOGGLE 3  /* add or take out, it becomes current */
+#define TREESEL_CLEAR  4  /* none selected (node unused) */
 
 struct tpInsert       /* TREEM_INSERT */
 {
@@ -277,6 +326,15 @@ struct TreeEvent      /* TREEM_GETEVENT */
     uint32 te_Event;              /* TREEV_ */
     struct TreeNode *te_Node;
     struct TreeNode *te_Target;   /* TREEV_DROP: the drawer, NULL: root */
+    uint32 te_DragId;             /* TREEV_DROP of a selection: see TreeNextDropped() */
+};
+
+struct tpSelect       /* TREEM_SELECT */
+{
+    uint32 MethodID;
+    struct GadgetInfo *tpse_GInfo;
+    struct TreeNode *tpse_Node;
+    uint32 tpse_Mode;             /* TREESEL_ */
 };
 
 struct tpGetEvent     /* TREEM_GETEVENT, returns TRUE if one was taken */
@@ -288,8 +346,10 @@ struct tpGetEvent     /* TREEM_GETEVENT, returns TRUE if one was taken */
 
 struct TreeDropMsg    /* TREEA_DropHook */
 {
-    struct TreeNode *tdm_Source;
+    struct TreeNode *tdm_Source;  /* the entry under the pointer at the start */
     struct TreeNode *tdm_Target;  /* NULL: the root */
+    uint32 tdm_DragId;            /* not 0: a selection is dragged (TreeNextDraggedIn) */
+    struct TreeNode *tdm_Root;    /* TREEA_Root */
 };
 
 Class *InitTreeGadgetClass(void);
@@ -380,6 +440,68 @@ static inline void TreeScroll(Object *tree, struct Window *win, int32 rows, int3
     struct tpScroll m = {TREEM_SCROLL, NULL, rows, pixels};
 
     TreeMethod(tree, win, (Msg)&m);
+}
+
+static inline void TreeSelect(Object *tree, struct Window *win, struct TreeNode *node, uint32 mode)
+{
+    struct tpSelect m = {TREEM_SELECT, NULL, node, mode};
+
+    TreeMethod(tree, win, (Msg)&m);
+}
+
+/* The node after n in display order (children first), shown or not;
+   start with TREEA_Root. NULL after the last. */
+static inline struct TreeNode *TreeNextNode(struct TreeNode *n)
+{
+    if (n->tn_First != NULL)
+        return n->tn_First;
+    for (; n != NULL; n = n->tn_Parent)
+        if (n->tn_Next != NULL)
+            return n->tn_Next;
+    return NULL;
+}
+
+/* The selected nodes in display order: prev NULL for the first. Collect
+   them before changing the tree (a removed or moved node breaks the walk). */
+static inline struct TreeNode *TreeNextSelected(Object *tree, struct TreeNode *prev)
+{
+    struct TreeNode *n = prev;
+
+    if (n == NULL)
+        IIntuition->GetAttr(TREEA_Root, tree, (uint32 *)&n);
+    while (n != NULL && (n = TreeNextNode(n)) != NULL && !(n->tn_Flags & TNF_SELECTED))
+        ;
+    return n;
+}
+
+/* The entries a TREEV_DROP moves, prev NULL for the first: te_Node alone,
+   or the dragged selection without the entries inside dragged drawers
+   (they go with them). As it was at the drop, whatever was selected
+   since. Collect them before moving any. */
+static inline struct TreeNode *TreeNextDraggedIn(struct TreeNode *root, uint32 dragid, struct TreeNode *prev)
+{
+    struct TreeNode *n = prev != NULL ? prev : root, *p;
+
+    while (n != NULL && (n = TreeNextNode(n)) != NULL)
+    {
+        if (n->tn_DragId != dragid)
+            continue;
+        for (p = n->tn_Parent; p != NULL && p->tn_DragId != dragid; p = p->tn_Parent)
+            ;
+        if (p == NULL)
+            return n;
+    }
+    return NULL;
+}
+
+static inline struct TreeNode *TreeNextDropped(Object *tree, const struct TreeEvent *ev, struct TreeNode *prev)
+{
+    struct TreeNode *root = NULL;
+
+    if (ev->te_DragId == 0)
+        return prev == NULL ? ev->te_Node : NULL;
+    IIntuition->GetAttr(TREEA_Root, tree, (uint32 *)&root);
+    return TreeNextDraggedIn(root, ev->te_DragId, prev);
 }
 
 /* Safe on Intuition's input task (see TREEM_NODEAT). */

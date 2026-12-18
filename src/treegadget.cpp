@@ -48,6 +48,7 @@
 #define RAW_RETURN 0x44
 #define RAW_ENTER  0x43
 #define RAW_ESC    0x45
+#define RAW_SPACE  0x40
 
 #define DRAG_START 4     /* pixels the pointer moves before a drag starts */
 #define IMAGE_GAP  4     /* between an image and the label */
@@ -113,6 +114,15 @@ struct TreeData
     int32 qhead, qcount;
     struct Hook *drophook;
     BOOL dragdrop, quiet;
+    BOOL multi;                 /* TREEA_MultiSelect */
+    BOOL insertsel;             /* TRNA_Selected of the node being inserted */
+    struct TreeNode *anchor;    /* where Shift ranges start */
+    BOOL pendingonly;           /* a click on a selected node: just it, if no drag */
+    uint32 dragid, nextdragid;  /* the dragged selection's tn_DragId */
+    uint32 dropdragid;          /* that of the drop being reported */
+    BOOL candset;               /* the last drop candidate, so that a drop */
+    uint32 candwhere;           /* is checked only when the pointer */
+    struct TreeNode *cand;      /* reaches another entry */
     int32 minrows, minchars;
 
     volatile int32 changing;
@@ -607,7 +617,7 @@ static void DrawEntry(struct TreeData *d, struct RastPort *rp, struct TreeNode *
     int32 ox, int32 oy, int32 fillx0, int32 fillx1, int32 clipl, int32 clipr)
 {
     uint16 *pens = d->dri->dri_Pens;
-    BOOL sel = n == d->selected;
+    BOOL sel = (n->tn_Flags & TNF_SELECTED) != 0;
     uint16 bg = pens[sel ? FILLPEN : BACKGROUNDPEN], fg = pens[sel ? FILLTEXTPEN : TEXTPEN];
     int32 x = ox + n->tn_Depth * d->indent, len, room;
     struct TextExtent te;
@@ -683,7 +693,7 @@ static void DrawRow(struct TreeData *d, struct RastPort *rp, int32 r)
         /* Text stops short of the bitmap's end: glyphs may hang over. */
         DrawEntry(d, &d->bufrp, n, 0, 0, d->left, d->left + d->area.Width - 1, 0, d->bufw - 1 - 16);
         if (target)
-            Outline(&d->bufrp, pens[n == d->selected ? TEXTPEN : FILLPEN],
+            Outline(&d->bufrp, pens[(n->tn_Flags & TNF_SELECTED) ? TEXTPEN : FILLPEN],
                 d->left, 0, d->left + d->area.Width - 1, d->rowh - 1);
         IGraphics->BltBitMapRastPort(d->buf, d->left, 0, rp, x0, y, d->area.Width, d->rowh, 0xC0);
     }
@@ -692,7 +702,7 @@ static void DrawRow(struct TreeData *d, struct RastPort *rp, int32 r)
         IGraphics->SetFont(rp, d->font);
         DrawEntry(d, rp, n, x0 - d->left, y, x0, x1, x0, x1);
         if (target)
-            Outline(rp, pens[n == d->selected ? TEXTPEN : FILLPEN], x0, y, x1, y + d->rowh - 1);
+            Outline(rp, pens[(n->tn_Flags & TNF_SELECTED) ? TEXTPEN : FILLPEN], x0, y, x1, y + d->rowh - 1);
     }
 }
 
@@ -760,6 +770,7 @@ static void Changed(struct TreeData *d, struct GadgetInfo *gi)
     BOOL v = d->vbar, h = d->hbar;
 
     RebuildRows(d);
+    d->candset = FALSE;
     if (!d->laidout)
         return;
     Fit(d);
@@ -814,21 +825,176 @@ static void ShowRow(struct TreeData *d, struct GadgetInfo *gi, int32 r)
     ScrollTo(d, gi, top, d->left);
 }
 
-static void Select(struct TreeData *d, struct GadgetInfo *gi, struct TreeNode *n)
-{
-    struct RastPort *rp;
-    struct TreeNode *old = d->selected;
+/* ---- Selection (any task: no allocation) ---- */
 
-    if (n == old)
+/* Takes the nodes inside node out of the selection; whether any was in. */
+static BOOL ClearInside(struct TreeNode *node)
+{
+    struct TreeNode *c = node->tn_First;
+    BOOL any = FALSE;
+
+    /* Without recursion: the input task's stack is small. */
+    while (c != NULL)
+    {
+        if (c->tn_Flags & TNF_SELECTED)
+            any = TRUE;
+        c->tn_Flags &= ~TNF_SELECTED;
+        if (c->tn_First != NULL)
+        {
+            c = c->tn_First;
+            continue;
+        }
+        while (c != node && c->tn_Next == NULL)
+            c = c->tn_Parent;
+        c = c != node ? c->tn_Next : NULL;
+    }
+    return any;
+}
+
+static uint32 CountSelected(struct TreeData *d)
+{
+    struct TreeNode *n = &d->root;
+    uint32 count = 0;
+
+    while ((n = TreeNextNode(n)) != NULL)
+        if (n->tn_Flags & TNF_SELECTED)
+            count++;
+    return count;
+}
+
+/* Just n (NULL: none); it becomes current and the anchor. */
+static void SelectOnly(struct TreeData *d, struct GadgetInfo *gi, struct TreeNode *n)
+{
+    struct TreeNode *old = d->selected;
+    struct RastPort *rp;
+
+    d->pendingonly = FALSE;
+    if (d->multi)
+    {
+        ClearInside(&d->root);
+        if (n != NULL)
+            n->tn_Flags |= TNF_SELECTED;
+        d->selected = d->anchor = n;
+        Redraw(d, gi, DRAW_LIST);
         return;
-    d->selected = n;
-    if (gi == NULL || !d->laidout || d->quiet || (rp = IIntuition->ObtainGIRPort(gi)) == NULL)
+    }
+    /* Single selection: only the current node has TNF_SELECTED. */
+    if (old != NULL)
+        old->tn_Flags &= ~TNF_SELECTED;
+    if (n != NULL)
+        n->tn_Flags |= TNF_SELECTED;
+    d->selected = d->anchor = n;
+    if (n == old || gi == NULL || !d->laidout || d->quiet || d->dri == NULL ||
+        (rp = IIntuition->ObtainGIRPort(gi)) == NULL)
         return;
     if (old != NULL)
         DrawRow(d, rp, RowOf(d, old));
     if (n != NULL)
         DrawRow(d, rp, RowOf(d, n));
     IIntuition->ReleaseGIRPort(rp);
+}
+
+/* Adds, takes out or toggles n (multi-select); add and toggle make it current. */
+static void SelectOne(struct TreeData *d, struct GadgetInfo *gi, struct TreeNode *n, uint32 mode)
+{
+    if (n == NULL)
+        return;
+    if (!d->multi)
+    {
+        if (mode == TREESEL_REMOVE || (mode == TREESEL_TOGGLE && (n->tn_Flags & TNF_SELECTED)))
+        {
+            if (n == d->selected)
+                SelectOnly(d, gi, NULL);
+        }
+        else
+            SelectOnly(d, gi, n);
+        return;
+    }
+    if (mode == TREESEL_TOGGLE)
+        mode = (n->tn_Flags & TNF_SELECTED) ? TREESEL_REMOVE : TREESEL_ADD;
+    if (mode == TREESEL_ADD && !Shown(d, n))
+        return;
+    if (mode == TREESEL_ADD)
+    {
+        n->tn_Flags |= TNF_SELECTED;
+        d->selected = d->anchor = n;
+    }
+    else
+        n->tn_Flags &= ~TNF_SELECTED;
+    d->pendingonly = FALSE;
+    Redraw(d, gi, DRAW_LIST);
+}
+
+/* The shown rows from a to b; add: to what is selected. */
+static void SelectRange(struct TreeData *d, struct GadgetInfo *gi, struct TreeNode *a, struct TreeNode *b, BOOL add)
+{
+    int32 ra = RowOf(d, a), rb = RowOf(d, b), r;
+
+    d->pendingonly = FALSE;
+    if (!add)
+        ClearInside(&d->root);
+    if (ra < 0)
+        ra = rb;
+    if (ra > rb)
+        r = ra, ra = rb, rb = r;
+    for (r = ra; r >= 0 && r <= rb && r < d->nrows; r++)
+        d->rows[r]->tn_Flags |= TNF_SELECTED;
+    d->selected = b;
+    Redraw(d, gi, DRAW_LIST);
+}
+
+/* TRNA_Selected: drawn by the caller (Changed or Grown redraw the list).
+   A hidden node is not selected (see HiddenOut). */
+static void SetSelectedFlag(struct TreeData *d, struct TreeNode *n, BOOL on)
+{
+    if (on && Shown(d, n))
+    {
+        if (!d->multi)
+        {
+            if (d->selected != NULL)
+                d->selected->tn_Flags &= ~TNF_SELECTED;
+            d->selected = n;
+        }
+        else if (d->selected == NULL || !(d->selected->tn_Flags & TNF_SELECTED))
+            d->selected = n;
+        n->tn_Flags |= TNF_SELECTED;
+        if (d->anchor == NULL)
+            d->anchor = n;
+    }
+    else if (!on)
+    {
+        n->tn_Flags &= ~TNF_SELECTED;
+        if (!d->multi && d->selected == n)
+            d->selected = NULL;
+    }
+}
+
+/* A node put inside a closed drawer leaves the selection, so that no
+   hidden node is acted on. */
+static void HiddenOut(struct TreeData *d, struct TreeNode *n)
+{
+    if (Shown(d, n))
+        return;
+    n->tn_Flags &= ~TNF_SELECTED;
+    ClearInside(n);
+    if (d->selected != NULL && Inside(d->selected, n))
+        d->selected = NULL;
+    if (d->anchor != NULL && Inside(d->anchor, n))
+        d->anchor = NULL;
+}
+
+/* A drawer closes: the selection inside it goes to the drawer. */
+static void SelectionOut(struct TreeData *d, struct TreeNode *n)
+{
+    BOOL current = d->selected != NULL && d->selected != n && Inside(d->selected, n) &&
+        (d->selected->tn_Flags & TNF_SELECTED);
+
+    if (ClearInside(n) || current)
+        n->tn_Flags |= TNF_SELECTED;
+    if (d->selected != NULL && d->selected != n && Inside(d->selected, n))
+        d->selected = n;
+    if (d->anchor != NULL && d->anchor != n && Inside(d->anchor, n))
+        d->anchor = n;
 }
 
 /* Opens or closes a drawer; returns the event. Any task. */
@@ -839,8 +1005,7 @@ static uint32 Toggle(struct TreeData *d, struct GadgetInfo *gi, struct TreeNode 
     if (n->tn_Flags & TNF_OPEN)
     {
         n->tn_Flags &= ~TNF_OPEN;
-        if (d->selected != NULL && d->selected != n && Inside(d->selected, n))
-            d->selected = n;
+        SelectionOut(d, n);
         ev = TREEV_CLOSE;
     }
     else
@@ -856,17 +1021,41 @@ static uint32 Toggle(struct TreeData *d, struct GadgetInfo *gi, struct TreeNode 
 static BOOL AllowDrop(Object *o, struct TreeData *d, struct TreeNode *src, struct TreeNode *tgt)
 {
     struct TreeDropMsg m;
+    struct TreeNode *n, *dest = tgt != NULL ? tgt : &d->root;
+    BOOL moves = FALSE;
 
     if (src == NULL || tgt == src)
         return FALSE;
     if (tgt != NULL && (!(tgt->tn_Flags & TNF_DRAWER) || Inside(tgt, src)))
         return FALSE;
-    if (src->tn_Parent == (tgt != NULL ? tgt : &d->root))
+    if (d->dragid == 0)
+        moves = src->tn_Parent != dest;
+    else
+    {
+        /* The selection: no target in it or inside it, and one at least
+           that is not in the target already. */
+        for (n = TreeNextNode(&d->root); n != NULL; n = TreeNextNode(n))
+            if (n->tn_DragId == d->dragid)
+            {
+                struct TreeNode *p;
+
+                if (tgt != NULL && Inside(tgt, n))
+                    return FALSE;
+                /* Only the entries a drop moves (TreeNextDropped()). */
+                for (p = n->tn_Parent; p != NULL && p->tn_DragId != d->dragid; p = p->tn_Parent)
+                    ;
+                if (p == NULL && n->tn_Parent != dest)
+                    moves = TRUE;
+            }
+    }
+    if (!moves)
         return FALSE;
     if (d->drophook == NULL)
         return TRUE;
     m.tdm_Source = src;
     m.tdm_Target = tgt;
+    m.tdm_DragId = d->dragid;
+    m.tdm_Root = &d->root;
     return IUtility->CallHookPkt(d->drophook, o, &m) != 0;
 }
 
@@ -896,6 +1085,11 @@ static void UpdateDrop(Object *o, struct TreeData *d, struct GadgetInfo *gi, int
     BOOL valid = FALSE, root = FALSE;
 
     n = HitRow(d, x, y, &where);
+    if (d->candset && where == d->candwhere && n == d->cand)
+        return;
+    d->candset = TRUE;
+    d->candwhere = where;
+    d->cand = n;
     if (where == TREEHIT_NODE)
         valid = AllowDrop(o, d, d->press, drop = n);
     else if (where == TREEHIT_ROOT)
@@ -919,6 +1113,9 @@ static void EndDrag(struct TreeData *d, struct GadgetInfo *gi)
     d->dropvalid = d->droproot = FALSE;
     d->drop = NULL;
     d->press = NULL;
+    d->dragid = 0;
+    d->candset = FALSE;
+    d->pendingonly = FALSE;
     if (shown)
         Redraw(d, gi, DRAW_LIST);
 }
@@ -952,6 +1149,7 @@ static uint32 Report(Class *cl, Object *o, struct gpInput *msg, uint32 ev, struc
     e->te_Event = ev;
     e->te_Node = n;
     e->te_Target = ev == TREEV_DROP ? d->droptarget : NULL;
+    e->te_DragId = ev == TREEV_DROP ? d->dropdragid : 0;
     IIntuition->IDoSuperMethod(cl, o, OM_NOTIFY, tags, msg->gpi_GInfo, 0);
     *msg->gpi_Termination = ev;
     return GMR_NOREUSE | GMR_VERIFY;
@@ -1024,11 +1222,25 @@ static uint32 GoActive(Class *cl, Object *o, struct gpInput *msg)
     mx = d->area.Left - d->left + n->tn_Depth * d->indent;
     if (HasMark(n) && x >= mx && x < mx + d->indent)
         return Report(cl, o, msg, Toggle(d, msg->gpi_GInfo, n), n);
-    Select(d, msg->gpi_GInfo, n);
+    if (!d->multi)
+        SelectOnly(d, msg->gpi_GInfo, n);
+    else if ((ie->ie_Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) && d->anchor != NULL)
+        SelectRange(d, msg->gpi_GInfo, d->anchor, n, (ie->ie_Qualifier & IEQUALIFIER_CONTROL) != 0);
+    else if (ie->ie_Qualifier & IEQUALIFIER_CONTROL)
+        SelectOne(d, msg->gpi_GInfo, n, TREESEL_TOGGLE);
+    else if (n->tn_Flags & TNF_SELECTED)
+    {
+        /* Kept for a drag of the selection; just n if released. */
+        d->selected = d->anchor = n;
+        d->pendingonly = TRUE;
+    }
+    else
+        SelectOnly(d, msg->gpi_GInfo, n);
     if (n == d->lastclick && IIntuition->DoubleClick(d->lastsecs, d->lastmicros,
             ie->ie_TimeStamp.Seconds, ie->ie_TimeStamp.Microseconds))
     {
         d->lastclick = NULL;
+        d->pendingonly = FALSE;
         return Report(cl, o, msg, TREEV_ACTIVATE, n);
     }
     d->lastclick = n;
@@ -1041,6 +1253,8 @@ static uint32 GoActive(Class *cl, Object *o, struct gpInput *msg)
     d->dragging = FALSE;
     d->dropvalid = d->droproot = FALSE;
     d->drop = NULL;
+    d->dragid = 0;
+    d->candset = FALSE;
     d->ticks = 0;
     return GMR_MEACTIVE;
 }
@@ -1074,16 +1288,31 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *msg)
             if (dragged && d->dropvalid && ie->ie_Code == SELECTUP)
             {
                 d->droptarget = root ? NULL : t;
+                d->dropdragid = d->dragid;
                 EndDrag(d, msg->gpi_GInfo);
                 return Report(cl, o, msg, TREEV_DROP, n);
             }
+            if (!dragged && d->pendingonly && ie->ie_Code == SELECTUP)
+                SelectOnly(d, msg->gpi_GInfo, n);
             EndDrag(d, msg->gpi_GInfo);
             return Report(cl, o, msg, dragged ? TREEV_NONE : TREEV_SELECT, n);
         }
         if (!d->dragging && d->dragdrop &&
             (x - d->pressx > DRAG_START || d->pressx - x > DRAG_START ||
              y - d->pressy > DRAG_START || d->pressy - y > DRAG_START))
+        {
             d->dragging = TRUE;
+            if (d->multi && (d->press->tn_Flags & TNF_SELECTED))
+            {
+                /* The whole selection goes: marked with a new id. */
+                if (++d->nextdragid == 0)
+                    d->nextdragid = 1;
+                d->dragid = d->nextdragid;
+                for (n = TreeNextNode(&d->root); n != NULL; n = TreeNextNode(n))
+                    if (n->tn_Flags & TNF_SELECTED)
+                        n->tn_DragId = d->dragid;
+            }
+        }
         if (d->dragging)
             UpdateDrop(o, d, msg->gpi_GInfo, x, y);
         break;
@@ -1099,6 +1328,7 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *msg)
                 break;
             d->drop = NULL;
             d->dropvalid = d->droproot = FALSE;
+            d->candset = FALSE;
             UpdateDrop(o, d, msg->gpi_GInfo, x, y < d->area.Top ? d->area.Top : d->area.Top + d->area.Height - 1);
         }
         break;
@@ -1190,14 +1420,20 @@ static void ApplyTags(struct TreeData *d, struct TreeNode *n, struct TagItem *ta
             else
                 n->tn_Flags &= ~TNF_DRAWER;
             break;
+        case TRNA_Selected:
+            /* A node being inserted is not linked yet: Insert does it. */
+            if (n->tn_Parent == NULL)
+                d->insertsel = tag->ti_Data != 0;
+            else
+                SetSelectedFlag(d, n, tag->ti_Data != 0);
+            break;
         case TRNA_Open:
             if (tag->ti_Data)
                 n->tn_Flags |= TNF_OPEN;
             else
             {
                 n->tn_Flags &= ~TNF_OPEN;
-                if (d->selected != NULL && d->selected != n && Inside(d->selected, n))
-                    d->selected = n;
+                SelectionOut(d, n);
             }
             break;
         case TRNA_Loaded:
@@ -1266,6 +1502,7 @@ static struct TreeNode *Insert(struct TreeData *d, struct tpInsert *msg)
     n->tn_TextWidth = -1;
     n->tn_Pen = -1;
     n->tn_ColorPen = -1;
+    d->insertsel = FALSE;
     ApplyTags(d, n, msg->tpi_Tags);
     if (n->tn_Label == NULL && (n->tn_Label = CopyString("")) == NULL)
     {
@@ -1277,6 +1514,8 @@ static struct TreeNode *Insert(struct TreeData *d, struct tpInsert *msg)
         Measure(d, n);
     Link(n, parent, msg->tpi_After);
     n->tn_Depth = parent->tn_Depth + 1;
+    if (d->insertsel)
+        SetSelectedFlag(d, n, TRUE);
     if (parent != &d->root)
         parent->tn_Flags |= TNF_DRAWER;
     d->count++;
@@ -1309,6 +1548,9 @@ static void StopDrag(struct TreeData *d)
     d->state = STATE_IDLE;
     d->dragging = d->dropvalid = d->droproot = FALSE;
     d->press = d->drop = NULL;
+    d->dragid = 0;
+    d->candset = FALSE;
+    d->pendingonly = FALSE;
 }
 
 /* Forgets what points into the nodes about to be freed. */
@@ -1317,6 +1559,9 @@ static void Forget(struct TreeData *d, struct TreeNode *sub)
 #define GONE(p) ((p) != NULL && Inside((p), sub))
     if (GONE(d->selected))
         d->selected = NULL;
+    if (GONE(d->anchor))
+        d->anchor = NULL;
+    d->candset = FALSE;
     if (GONE(d->press) || GONE(d->drop))
         StopDrag(d);
     if (GONE(d->lastclick))
@@ -1401,6 +1646,7 @@ static BOOL Move(struct TreeData *d, struct tpMove *msg)
     SetDepths(n, parent->tn_Depth + 1);
     if (parent != &d->root)
         parent->tn_Flags |= TNF_DRAWER;
+    HiddenOut(d, n);
     Grown(d, msg->tpm_GInfo);
     return TRUE;
 }
@@ -1431,10 +1677,21 @@ static uint32 Key(struct TreeData *d, struct tpKey *msg)
 
     if (msg->tpk_Code & IECODE_UP_PREFIX)
         return TREEV_NONE;
-    if (!(msg->tpk_Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)))
+    BOOL shift = (msg->tpk_Qualifier & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+    BOOL alt = (msg->tpk_Qualifier & (IEQUALIFIER_LALT | IEQUALIFIER_RALT)) != 0;
+
+    /* Pages: Alt, or Shift without multi-select (there it extends). */
+    if (!alt && !(shift && !d->multi))
         page = 1;
     switch (msg->tpk_Code)
     {
+    case RAW_SPACE:
+        if (d->multi && n != NULL)
+        {
+            SelectOne(d, gi, n, TREESEL_TOGGLE);
+            ev = TREEV_SELECT;
+        }
+        break;
     case RAW_UP:
     case RAW_DOWN:
         if (d->nrows == 0)
@@ -1447,9 +1704,17 @@ static uint32 Key(struct TreeData *d, struct tpKey *msg)
             r = 0;
         if (r >= d->nrows)
             r = d->nrows - 1;
-        if (d->rows[r] != d->selected)
+        if (d->multi && shift)
         {
-            Select(d, gi, d->rows[r]);
+            SelectRange(d, gi, d->anchor != NULL ? d->anchor : d->rows[r], d->rows[r], FALSE);
+            if (d->anchor == NULL)
+                d->anchor = d->rows[r];
+            ev = TREEV_SELECT;
+        }
+        else if (d->rows[r] != d->selected || !(d->rows[r]->tn_Flags & TNF_SELECTED) ||
+            (d->multi && CountSelected(d) > 1))
+        {
+            SelectOnly(d, gi, d->rows[r]);
             ev = TREEV_SELECT;
         }
         ShowRow(d, gi, r);
@@ -1461,7 +1726,7 @@ static uint32 Key(struct TreeData *d, struct tpKey *msg)
             ev = Toggle(d, gi, n);
         else if (n->tn_Parent != &d->root)
         {
-            Select(d, gi, n->tn_Parent);
+            SelectOnly(d, gi, n->tn_Parent);
             ev = TREEV_SELECT;
         }
         if (d->selected != NULL)
@@ -1474,7 +1739,7 @@ static uint32 Key(struct TreeData *d, struct tpKey *msg)
             ev = Toggle(d, gi, n);
         else if ((n->tn_Flags & TNF_OPEN) && n->tn_First != NULL)
         {
-            Select(d, gi, n->tn_First);
+            SelectOnly(d, gi, n->tn_First);
             ev = TREEV_SELECT;
         }
         if (d->selected != NULL)
@@ -1542,10 +1807,24 @@ static uint32 SetAttrs(Class *cl, Object *o, struct opSet *msg)
         switch (tag->ti_Tag)
         {
         case TREEA_Selected:
-            if (msg->MethodID == OM_NEW)
-                d->selected = (struct TreeNode *)tag->ti_Data;
-            else
-                Select(d, gi, (struct TreeNode *)tag->ti_Data);
+            SelectOnly(d, msg->MethodID == OM_NEW ? NULL : gi, (struct TreeNode *)tag->ti_Data);
+            break;
+        case TREEA_MultiSelect:
+            if ((tag->ti_Data != 0) != d->multi)
+            {
+                d->multi = tag->ti_Data != 0;
+                if (!d->multi)
+                {
+                    /* Back to one: the current node, if selected. */
+                    struct TreeNode *cur = d->selected;
+                    BOOL was = cur != NULL && (cur->tn_Flags & TNF_SELECTED);
+
+                    ClearInside(&d->root);
+                    d->selected = NULL;
+                    SelectOnly(d, NULL, was ? cur : NULL);
+                    redraw = TRUE;
+                }
+            }
             break;
         case TREEA_Top:
             if (d->laidout)
@@ -1596,6 +1875,7 @@ static uint32 GetAttr(Class *cl, Object *o, struct opGet *msg)
     case TREEA_DragDrop: *store = d->dragdrop; return 1;
     case TREEA_Root: *store = (uint32)&d->root; return 1;
     case TREEA_Quiet: *store = d->quiet; return 1;
+    case TREEA_NumSelected: *store = CountSelected(d); return 1;
     }
     return IIntuition->IDoSuperMethodA(cl, o, (Msg)msg);
 }
@@ -1818,6 +2098,34 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
         d->changing++;
         BARRIER();
         r = Key(d, (struct tpKey *)msg);
+        break;
+    case TREEM_SELECT:
+        d->changing++;
+        BARRIER();
+        {
+            struct tpSelect *m = (struct tpSelect *)msg;
+
+            if (m->tpse_Mode == TREESEL_CLEAR || (m->tpse_Mode == TREESEL_ONLY && m->tpse_Node == NULL))
+            {
+                if (d->multi)
+                {
+                    ClearInside(&d->root);
+                    d->selected = d->anchor = NULL;
+                    d->pendingonly = FALSE;
+                    Redraw(d, m->tpse_GInfo, DRAW_LIST);
+                }
+                else
+                    SelectOnly(d, m->tpse_GInfo, NULL);
+            }
+            else if (m->tpse_Node != NULL && m->tpse_Node != &d->root)
+            {
+                if (m->tpse_Mode == TREESEL_ONLY)
+                    SelectOnly(d, m->tpse_GInfo, m->tpse_Node);
+                else
+                    SelectOne(d, m->tpse_GInfo, m->tpse_Node, m->tpse_Mode);
+            }
+        }
+        r = 0;
         break;
     case TREEM_FREEPENS:
         d->changing++;

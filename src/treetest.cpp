@@ -4,6 +4,7 @@
    entry under the pointer; cursor keys and Return work in the window. */
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <exec/types.h>
 #include <dos/dos.h>
@@ -26,7 +27,7 @@
 #include "treegadget.h"
 
 enum {GID_TREE = 1, GID_NEWDRAWER, GID_NEWITEM, GID_RENAME, GID_REMOVE, GID_FILL, GID_CLEAR, GID_STATUS};
-enum {CTX_NEWDRAWER = 1, CTX_RENAME, CTX_DELETE};
+enum {CTX_NEWDRAWER = 1, CTX_RENAME, CTX_DELETE, CTX_NONE};
 
 static Object *tree, *status;
 static struct Window *win;
@@ -57,6 +58,48 @@ static void Status(const char *fmt, const char *a, const char *b)
 static const char *NodeName(struct TreeNode *n)
 {
     return n != NULL ? (const char *)n->tn_Label : "(root)";
+}
+
+/* The selected nodes, or those a drop moves, collected before any is
+   changed; without those inside another (they go with it). */
+static struct TreeNode **Collect(const struct TreeEvent *drop, uint32 *count)
+{
+    struct TreeNode **list, *n, *p;
+    uint32 max = 0, i = 0;
+
+    if (drop != NULL)
+        for (n = TreeNextDropped(tree, drop, NULL); n != NULL; n = TreeNextDropped(tree, drop, n))
+            max++;
+    else
+        IIntuition->GetAttr(TREEA_NumSelected, tree, &max);
+    if ((list = (struct TreeNode **)malloc((max + 1) * sizeof(*list))) == NULL)
+        return NULL;
+    for (n = drop != NULL ? TreeNextDropped(tree, drop, NULL) : TreeNextSelected(tree, NULL);
+         n != NULL && i <= max;
+         n = drop != NULL ? TreeNextDropped(tree, drop, n) : TreeNextSelected(tree, n))
+    {
+        for (p = n->tn_Parent; p != NULL && !(drop == NULL && (p->tn_Flags & TNF_SELECTED)); p = p->tn_Parent)
+            ;
+        if (p == NULL)
+            list[i++] = n;
+    }
+    *count = i;
+    return list;
+}
+
+static void RemoveSelected(void)
+{
+    struct TreeNode **list;
+    uint32 count, i;
+    char num[20];
+
+    if ((list = Collect(NULL, &count)) == NULL)
+        return;
+    for (i = 0; i < count; i++)
+        TreeRemove(tree, win, list[i]);
+    free(list);
+    snprintf(num, sizeof(num), "%lu", (unsigned long)count);
+    Status("Removed %s %s", num, count == 1 ? "entry" : "entries");
 }
 
 /* Whether n is still in the tree (a context menu's node may be gone). */
@@ -120,8 +163,10 @@ static void Rename(struct TreeNode *n)
     TreeSetNode(tree, win, n, TRNA_Label, name);
 }
 
-static void Event(uint32 ev, struct TreeNode *n, struct TreeNode *target)
+static void Event(const struct TreeEvent *e)
 {
+    uint32 ev = e->te_Event;
+    struct TreeNode *n = e->te_Node, *target = e->te_Target;
     char name[100], tname[100], what[40];
 
     /* Copied: the node may be gone after the action. */
@@ -134,19 +179,43 @@ static void Event(uint32 ev, struct TreeNode *n, struct TreeNode *target)
             Expand(n);
         break;
     case TREEV_DROP:
-        /* Into a drawer whose entries were never asked for: the entry
-           comes with them when it is opened. */
-        if (n != NULL && target != NULL && !(target->tn_Flags & TNF_LOADED))
-            TreeRemove(tree, win, n);
-        else if (n != NULL && TreeMove(tree, win, n, target, TREE_SORTED))
-            TreeMakeVisible(tree, win, n);
+        if (n == NULL)
+            return;
+        {
+            struct TreeNode **list;
+            uint32 count = 0, i;
+
+            /* Into a drawer whose entries were never asked for: the
+               entries come with them when it is opened. */
+            if ((list = Collect(e, &count)) == NULL)
+                return;
+            for (i = 0; i < count; i++)
+                if (target != NULL && !(target->tn_Flags & TNF_LOADED))
+                    TreeRemove(tree, win, list[i]);
+                else if (TreeMove(tree, win, list[i], target, TREE_SORTED))
+                    TreeMakeVisible(tree, win, list[i]);
+            free(list);
+            if (count != 1)
+                snprintf(name, sizeof(name), "%lu entries", (unsigned long)count);
+        }
         Status("Dropped %s onto %s", name, tname);
+        return;
+    case TREEV_SELECT:
+        {
+            uint32 count = 0;
+
+            IIntuition->GetAttr(TREEA_NumSelected, tree, &count);
+            snprintf(what, sizeof(what), "%lu selected (code %lu)", (unsigned long)count, (unsigned long)lastcode);
+            Status("%s, current %s", what, name);
+        }
         return;
     case TREEV_ACTIVATE:
         /* A double-click on a drawer opens it, as the right cursor key. */
         if (n != NULL && (n->tn_Flags & TNF_DRAWER) && (ev = TreeKey(tree, win, 0x4E, 0)) != TREEV_NONE)
         {
-            Event(ev, n, NULL);
+            struct TreeEvent k = {ev, n, NULL, 0};
+
+            Event(&k);
             return;
         }
         ev = TREEV_ACTIVATE;
@@ -205,6 +274,7 @@ static Object *MakeContextMenu(void)
         IIntuition->SetAttrs(title, MA_AddChild, MenuItem("New drawer", CTX_NEWDRAWER), TAG_DONE);
         IIntuition->SetAttrs(title, MA_AddChild, MenuItem("Rename", CTX_RENAME), TAG_DONE);
         IIntuition->SetAttrs(title, MA_AddChild, MenuItem("Delete", CTX_DELETE), TAG_DONE);
+        IIntuition->SetAttrs(title, MA_AddChild, MenuItem("Select none", CTX_NONE), TAG_DONE);
     }
     return strip;
 }
@@ -219,6 +289,9 @@ static void ContextPick(uint32 id, struct TreeNode *n)
         return;
     }
     snprintf(name, sizeof(name), "%s", NodeName(n));
+    /* On the selection if the entry is in it, else on just the entry. */
+    if (n != NULL && !(n->tn_Flags & TNF_SELECTED))
+        TreeSelect(tree, win, n, TREESEL_ONLY);
     switch (id)
     {
     case CTX_NEWDRAWER:
@@ -236,7 +309,13 @@ static void ContextPick(uint32 id, struct TreeNode *n)
         break;
     case CTX_DELETE:
         if (n != NULL)
-            TreeRemove(tree, win, n);
+        {
+            RemoveSelected();
+            return;
+        }
+        break;
+    case CTX_NONE:
+        TreeSelect(tree, win, NULL, TREESEL_CLEAR);
         break;
     }
     Status("Context menu on %s%s", name, "");
@@ -287,7 +366,8 @@ int main(int argc, char **argv)
     }
     ctxmenu = MakeContextMenu();
     tree = (Object *)IIntuition->NewObject(cl, NULL, GA_ID, GID_TREE, GA_RelVerify, TRUE,
-        TREEA_DropHook, &drophook, TAG_DONE);
+        TREEA_DropHook, &drophook,
+        TREEA_MultiSelect, !(argc > 1 && strcasecmp(argv[1], "SINGLE") == 0), TAG_DONE);
     wobj = WindowObject,
         WA_Title, "Tree gadget test",
         WA_CloseGadget, TRUE,
@@ -355,12 +435,14 @@ int main(int argc, char **argv)
                     done = TRUE;
                 else
                 {
-                    struct TreeNode *n = NULL;
+                    struct TreeEvent k = {TREEV_NONE, NULL, NULL, 0};
+                    uint32 qual = 0;
 
-                    if ((code = TreeKey(tree, win, result & WMHI_KEYMASK, 0)) != TREEV_NONE)
+                    IIntuition->GetAttr(WINDOW_Qualifier, wobj, &qual);
+                    if ((k.te_Event = TreeKey(tree, win, result & WMHI_KEYMASK, qual)) != TREEV_NONE)
                     {
-                        IIntuition->GetAttr(TREEA_EventNode, tree, (uint32 *)&n);
-                        Event(code, n, NULL);
+                        IIntuition->GetAttr(TREEA_EventNode, tree, (uint32 *)&k.te_Node);
+                        Event(&k);
                     }
                 }
                 break;
@@ -375,7 +457,7 @@ int main(int argc, char **argv)
 
                         lastcode = code;
                         while (TreeGetEvent(tree, win, &ev))
-                            Event(ev.te_Event, ev.te_Node, ev.te_Target);
+                            Event(&ev);
                     }
                     break;
                 case GID_NEWDRAWER:
@@ -397,8 +479,7 @@ int main(int argc, char **argv)
                     Rename(sel);
                     break;
                 case GID_REMOVE:
-                    if (sel != NULL)
-                        TreeRemove(tree, win, sel);
+                    RemoveSelected();
                     break;
                 case GID_FILL:
                     {
