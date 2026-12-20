@@ -190,6 +190,14 @@
 #include <utility/tagitem.h>
 #include <proto/intuition.h>
 
+/* The tags of a VARARGS68K helper. GCC's own stdarg.h passes &(ap) to the
+   builtin, which GCC 14 and later refuse in C; the builtin takes ap. */
+#if defined(__GNUC__) && defined(__amigaos4__)
+#define TREE_LINEARTAGS(ap) ((struct TagItem *)__builtin_getlinearva(ap))
+#else
+#define TREE_LINEARTAGS(ap) va_getlinearva(ap, struct TagItem *)
+#endif
+
 /* The release this header belongs to (1.0) */
 #define PROJECTEXPLORER_VERSION  1
 #define PROJECTEXPLORER_REVISION 0
@@ -415,7 +423,7 @@ static inline struct TreeNode * VARARGS68K TreeInsert(Object *tree, struct Windo
     struct TreeNode *n;
 
     va_startlinear(ap, after);
-    n = TreeInsertA(tree, win, parent, after, va_getlinearva(ap, struct TagItem *));
+    n = TreeInsertA(tree, win, parent, after, TREE_LINEARTAGS(ap));
     va_end(ap);
     return n;
 }
@@ -433,7 +441,7 @@ static inline void VARARGS68K TreeSetNode(Object *tree, struct Window *win, stru
     va_list ap;
 
     va_startlinear(ap, node);
-    TreeSetNodeA(tree, win, node, va_getlinearva(ap, struct TagItem *));
+    TreeSetNodeA(tree, win, node, TREE_LINEARTAGS(ap));
     va_end(ap);
 }
 
