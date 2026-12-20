@@ -1,4 +1,17 @@
-/* treegadget: the tree of iconed's project explorer. See treegadget.h.
+/*
+** File:        projectexplorer.c
+** Description: ProjectExplorer gadget class. See projectexplorer.h.
+**
+** OpenAmiga.org
+** This file is part of the OpenAmiga "ProjectExplorerGadget" project.
+**
+** For more information look at:
+** http://openamiga.org/?function=gitproject&name=ProjectExplorerGadget
+**
+** Public domain: see LICENSE in the release archive.
+*/
+
+/* ProjectExplorer: the tree of a project explorer.
 
    Who runs what: GM_GOACTIVE, GM_HANDLEINPUT, GM_GOINACTIVE and
    GM_HANDLESCROLL run on Intuition's input task. The methods that change
@@ -32,7 +45,7 @@
 #include <proto/diskfont.h>
 #include <proto/scroller.h>
 
-#include "treegadget.h"
+#include "projectexplorer.h"
 
 #ifndef NM_WHEEL_UP
 #define NM_WHEEL_UP    0x7A
@@ -2156,7 +2169,7 @@ static uint32 Dispatch(Class *cl, Object *o, Msg msg)
     return r;
 }
 
-Class *InitTreeGadgetClass(void)
+Class *InitProjectExplorerClass(void)
 {
     if (treeclass == NULL &&
         (treeclass = IIntuition->MakeClass(NULL, "gadgetclass", NULL, sizeof(struct TreeData), 0)) != NULL)
@@ -2164,7 +2177,7 @@ Class *InitTreeGadgetClass(void)
     return treeclass;
 }
 
-void FreeTreeGadgetClass(void)
+void FreeProjectExplorerClass(void)
 {
     if (treeclass != NULL && IIntuition->FreeClass(treeclass))
         treeclass = NULL;

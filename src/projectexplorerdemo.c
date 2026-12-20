@@ -1,5 +1,18 @@
-/* treetest: the tree gadget in a ReAction window, for trying it out.
-   Not part of iconed. Drawers fill in when first opened; drag entries
+/*
+** File:        projectexplorerdemo.c
+** Description: The ProjectExplorer gadget class in a ReAction window.
+**
+** OpenAmiga.org
+** This file is part of the OpenAmiga "ProjectExplorerGadget" project.
+**
+** For more information look at:
+** http://openamiga.org/?function=gitproject&name=ProjectExplorerGadget
+**
+** Public domain: see LICENSE in the release archive.
+*/
+
+/* The gadget in a ReAction window, for trying it out (multiple selection;
+   SINGLE for one). Drawers fill in when first opened; drag entries
    onto drawers (or below the last entry); the context menu works on the
    entry under the pointer; cursor keys and Return work in the window. */
 
@@ -24,7 +37,7 @@
 #include <proto/layout.h>
 #include <proto/button.h>
 
-#include "treegadget.h"
+#include "projectexplorer.h"
 
 enum {GID_TREE = 1, GID_NEWDRAWER, GID_NEWITEM, GID_RENAME, GID_REMOVE, GID_FILL, GID_CLEAR, GID_STATUS};
 enum {CTX_NEWDRAWER = 1, CTX_RENAME, CTX_DELETE, CTX_NONE};
@@ -137,7 +150,7 @@ static struct TreeNode *AddEntry(struct TreeNode *parent, BOOL drawer)
         TRNA_UserData, serial,
         TRNA_Style, drawer ? FSF_BOLD : styles[k],
         TRNA_Color, drawer ? TNCOLOR_NONE : colors[k],
-        TRNA_Pen, !drawer && k == 4 ? HIGHLIGHTTEXTPEN : -1);
+        TRNA_Pen, !drawer && k == 4 ? HIGHLIGHTTEXTPEN : -1, TAG_DONE);
 }
 
 /* A drawer opened for the first time: its children. */
@@ -160,7 +173,7 @@ static void Rename(struct TreeNode *n)
     if (n == NULL)
         return;
     snprintf(name, sizeof(name), "%s (renamed, with a longer label)", n->tn_Label);
-    TreeSetNode(tree, win, n, TRNA_Label, name);
+    TreeSetNode(tree, win, n, TRNA_Label, name, TAG_DONE);
 }
 
 static void Event(const struct TreeEvent *e)
@@ -330,10 +343,20 @@ static void Fill(void)
     for (i = 0; i < 5; i++)
         AddEntry(NULL, FALSE);
     TreeInsert(tree, win, NULL, TREE_LAST, TRNA_Label,
-        "An entry with a long label, to show the horizontal scroller.info");
+        "An entry with a long label, to show the horizontal scroller.info", TAG_DONE);
 }
 
-/* treetest [PALETTE]: PALETTE opens the window on an 8-bit screen of its own. */
+static BOOL HasArg(int argc, char **argv, const char *name)
+{
+    int i;
+
+    for (i = 1; i < argc; i++)
+        if (strcasecmp(argv[i], name) == 0)
+            return TRUE;
+    return FALSE;
+}
+
+/* projectexplorerdemo [PALETTE] [SINGLE]: PALETTE opens the window on an 8-bit screen of its own. */
 int main(int argc, char **argv)
 {
     struct Screen *scr = NULL;
@@ -344,9 +367,9 @@ int main(int argc, char **argv)
     struct TreeNode *sel;
     char text[120];
 
-    if ((cl = InitTreeGadgetClass()) == NULL)
+    if ((cl = InitProjectExplorerClass()) == NULL)
         return 20;
-    if (argc > 1 && strcasecmp(argv[1], "PALETTE") == 0)
+    if (HasArg(argc, argv, "PALETTE"))
     {
         /* SA_LikeWorkbench would take the Workbench's depth: a mode of 8 bits. */
         static uint16 pens[] = {(uint16)~0};
@@ -356,20 +379,20 @@ int main(int argc, char **argv)
         if (id != INVALID_ID)
             scr = IIntuition->OpenScreenTags(NULL, SA_DisplayID, id, SA_Depth, 8,
                 SA_Width, 1024, SA_Height, 768, SA_Pens, pens, SA_SharePens, TRUE,
-                SA_Title, "treetest palette screen", SA_ShowTitle, TRUE, TAG_DONE);
+                SA_Title, "ProjectExplorer palette screen", SA_ShowTitle, TRUE, TAG_DONE);
     }
-    if (argc > 1 && strcasecmp(argv[1], "PALETTE") == 0 && scr == NULL)
+    if (HasArg(argc, argv, "PALETTE") && scr == NULL)
     {
-        printf("treetest: could not open an 8-bit screen\n");
-        FreeTreeGadgetClass();
+        printf("projectexplorerdemo: could not open an 8-bit screen\n");
+        FreeProjectExplorerClass();
         return 20;
     }
     ctxmenu = MakeContextMenu();
     tree = (Object *)IIntuition->NewObject(cl, NULL, GA_ID, GID_TREE, GA_RelVerify, TRUE,
         TREEA_DropHook, &drophook,
-        TREEA_MultiSelect, !(argc > 1 && strcasecmp(argv[1], "SINGLE") == 0), TAG_DONE);
+        TREEA_MultiSelect, !HasArg(argc, argv, "SINGLE"), TAG_DONE);
     wobj = WindowObject,
-        WA_Title, "Tree gadget test",
+        WA_Title, "ProjectExplorer demo",
         WA_CloseGadget, TRUE,
         WA_DragBar, TRUE,
         WA_DepthGadget, TRUE,
@@ -403,14 +426,14 @@ int main(int argc, char **argv)
     End;
     if (tree == NULL || wobj == NULL || (win = (struct Window *)IIntuition->IDoMethod(wobj, WM_OPEN)) == NULL)
     {
-        printf("treetest: could not open the window\n");
+        printf("projectexplorerdemo: could not open the window\n");
         if (wobj != NULL)
             IIntuition->DisposeObject(wobj);
         else if (tree != NULL)
             IIntuition->DisposeObject(tree);
         if (ctxmenu != NULL)
             IIntuition->DisposeObject(ctxmenu);
-        FreeTreeGadgetClass();
+        FreeProjectExplorerClass();
         if (scr != NULL)
             IIntuition->CloseScreen(scr);
         return 20;
@@ -531,14 +554,14 @@ int main(int argc, char **argv)
     }
     snprintf(text, sizeof(text), "%lu context menu queries, last: where %lu, node %s",
         (unsigned long)hookcalls, (unsigned long)hookwhere, hooknode != NULL ? "set" : "none");
-    printf("treetest: %s\n", text);
+    printf("projectexplorerdemo: %s\n", text);
     /* Here the gadget goes with the window anyway; an application that
        keeps it past WM_CLOSE or iconify gives the palette pens back first. */
     TreeFreePens(tree, win);
     IIntuition->DisposeObject(wobj);
     if (ctxmenu != NULL)
         IIntuition->DisposeObject(ctxmenu);
-    FreeTreeGadgetClass();
+    FreeProjectExplorerClass();
     if (scr != NULL)
         IIntuition->CloseScreen(scr);  /* after the gadget: it held pens of it */
     return 0;

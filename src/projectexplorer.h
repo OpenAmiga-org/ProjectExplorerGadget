@@ -1,14 +1,37 @@
-#ifndef TREEGADGET_H
-#define TREEGADGET_H
+/*
+** File:        projectexplorer.h
+** Description: ProjectExplorer gadget class: a tree of entries (drawers
+**              and files) for a project explorer, with lazy loading,
+**              multiple selection and drag and drop.
+**
+** OpenAmiga.org
+** This file is part of the OpenAmiga "ProjectExplorerGadget" project.
+**
+** For more information look at:
+** http://openamiga.org/?function=gitproject&name=ProjectExplorerGadget
+**
+** Public domain: see LICENSE in the release archive.
+**
+** Change history:
+**  2026-12-17 orgin, created for iconed's project explorer (C++)
+**  2026-12-18 orgin, label styles and colours, multiple selection
+**  2026-12-20 orgin, 1.0: its own project, in C
+*/
 
-/* treegadget: a private BOOPSI gadget class (subclass of gadgetclass)
-   showing a tree of entries, made for iconed's project explorer.
+#ifndef PROJECTEXPLORER_H
+#define PROJECTEXPLORER_H
+
+/* ProjectExplorer: a private BOOPSI gadget class (subclass of gadgetclass)
+   showing a tree of entries, made for iconed's project explorer. You add
+   projectexplorer.c and projectexplorer.h to your program (C or C++).
 
    Making it
-     Class *cl = InitTreeGadgetClass();       once, before any object
+     The class uses IExec, IGraphics, IIntuition, IUtility, IDiskfont and
+     IScroller (gadgets/scroller.gadget): open them first (libauto does).
+     Class *cl = InitProjectExplorerClass();   once, before any object
      Object *tree = NewObject(cl, NULL, GA_ID, 1, GA_RelVerify, TRUE, ...);
      ...
-     DisposeObject(tree); FreeTreeGadgetClass();
+     DisposeObject(tree); FreeProjectExplorerClass();
    It works as a child of a ReAction layout (GM_DOMAIN, GM_LAYOUT) and
    draws with the screen's DrawInfo pens and font (or GA_TextAttr).
 
@@ -158,10 +181,19 @@
      if it has an IDCMP hook), or through TREEM_SCROLL. */
 
 #include <exec/types.h>
+#include <stdarg.h>
 #include <intuition/classes.h>
 #include <intuition/gadgetclass.h>
 #include <utility/tagitem.h>
 #include <proto/intuition.h>
+
+/* The release this header belongs to (1.0) */
+#define PROJECTEXPLORER_VERSION  1
+#define PROJECTEXPLORER_REVISION 0
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 struct TreeNode
 {
@@ -352,8 +384,8 @@ struct TreeDropMsg    /* TREEA_DropHook */
     struct TreeNode *tdm_Root;    /* TREEA_Root */
 };
 
-Class *InitTreeGadgetClass(void);
-void FreeTreeGadgetClass(void);
+Class *InitProjectExplorerClass(void);
+void FreeProjectExplorerClass(void);
 
 /* Helpers: win may be NULL before the gadget is in a window. */
 static inline uint32 TreeMethod(Object *tree, struct Window *win, Msg msg)
@@ -363,25 +395,43 @@ static inline uint32 TreeMethod(Object *tree, struct Window *win, Msg msg)
     return IIntuition->IDoMethodA(tree, msg);
 }
 
-template <typename... T>
-static inline struct TreeNode *TreeInsert(Object *tree, struct Window *win,
-    struct TreeNode *parent, struct TreeNode *after, T... tags)
+/* TreeInsert(tree, win, parent, after, TRNA_Label, "x", ..., TAG_DONE):
+   tag/value pairs ending in TAG_DONE, as NewObject(). */
+static inline struct TreeNode *TreeInsertA(Object *tree, struct Window *win,
+    struct TreeNode *parent, struct TreeNode *after, struct TagItem *tags)
 {
-    static_assert(sizeof...(T) % 2 == 0, "tag/value pairs");
-    uint32 t[] = {(uint32)tags..., TAG_DONE};
-    struct tpInsert m = {TREEM_INSERT, NULL, parent, after, (struct TagItem *)t};
+    struct tpInsert m = {TREEM_INSERT, NULL, parent, after, tags};
 
     return (struct TreeNode *)TreeMethod(tree, win, (Msg)&m);
 }
 
-template <typename... T>
-static inline void TreeSetNode(Object *tree, struct Window *win, struct TreeNode *node, T... tags)
+static inline struct TreeNode * VARARGS68K TreeInsert(Object *tree, struct Window *win,
+    struct TreeNode *parent, struct TreeNode *after, ...)
 {
-    static_assert(sizeof...(T) % 2 == 0, "tag/value pairs");
-    uint32 t[] = {(uint32)tags..., TAG_DONE};
-    struct tpSetNode m = {TREEM_SETNODE, NULL, node, (struct TagItem *)t};
+    va_list ap;
+    struct TreeNode *n;
+
+    va_startlinear(ap, after);
+    n = TreeInsertA(tree, win, parent, after, va_getlinearva(ap, struct TagItem *));
+    va_end(ap);
+    return n;
+}
+
+/* TreeSetNode(tree, win, node, TRNA_Label, "y", ..., TAG_DONE) */
+static inline void TreeSetNodeA(Object *tree, struct Window *win, struct TreeNode *node, struct TagItem *tags)
+{
+    struct tpSetNode m = {TREEM_SETNODE, NULL, node, tags};
 
     TreeMethod(tree, win, (Msg)&m);
+}
+
+static inline void VARARGS68K TreeSetNode(Object *tree, struct Window *win, struct TreeNode *node, ...)
+{
+    va_list ap;
+
+    va_startlinear(ap, node);
+    TreeSetNodeA(tree, win, node, va_getlinearva(ap, struct TagItem *));
+    va_end(ap);
 }
 
 static inline void TreeRemove(Object *tree, struct Window *win, struct TreeNode *node)
@@ -511,5 +561,9 @@ static inline struct TreeNode *TreeNodeAt(Object *tree, int32 x, int32 y, uint32
 
     return (struct TreeNode *)IIntuition->IDoMethodA(tree, (Msg)&m);
 }
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif
