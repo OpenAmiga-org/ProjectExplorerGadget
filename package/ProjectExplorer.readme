@@ -1,0 +1,110 @@
+name: ProjectExplorer
+description: Tree gadget for a project explorer (dev)
+version: 1.0
+date: 20.12.2026
+author: Björn Hagström
+submitter: Björn Hagström
+email:
+url: http://openamiga.org/?function=gitproject&name=ProjectExplorerGadget
+category: development/library/gui
+replaces:
+requirements: AmigaOS 4.1 SDK
+license: Public domain
+minosversion: 4.1
+texttype: Markdown
+distribute: yes
+hend:
+
+# ProjectExplorer 1.0 - a tree gadget for a project explorer
+
+ProjectExplorer is a BOOPSI gadget class that shows a tree of entries,
+drawers and files, like the project view of an IDE: drawers open and
+close, their entries are asked for when a drawer is first opened, and
+entries can be selected, renamed, removed and dragged onto drawers.
+
+This is a developer release. ProjectExplorer is not a library: you add
+`projectexplorer.c` to your program's build and include
+`projectexplorer.h`. It was written for the project explorer of iconed.
+
+ProjectExplorer is an [OpenAmiga.org project](http://openamiga.org/?function=gitproject&name=ProjectExplorerGadget).
+The source code, test versions and bug reports are at
+<https://github.com/OpenAmiga-org/ProjectExplorerGadget>.
+
+## Features
+
+- Drawers load their entries the first time they are opened (an event
+  tells your program); insert, remove, rename and move entries while the
+  tree is shown.
+- Single selection, or multiple selection with Ctrl+click, Shift+click
+  and Shift+cursor keys.
+- Cursor keys, Return and double-click; the mouse wheel.
+- Drag and drop of one entry or the whole selection onto a drawer, with
+  a drop highlight; your hook decides which drops are allowed.
+- The entry under the pointer, safe to ask from a context menu hook.
+- Bold, italic and underlined labels, DrawInfo pens or RGB colours (also
+  on palette screens), and an optional image per entry.
+- Scroll bars (scroller.gadget) inside the gadget, only when needed.
+- Works in a ReAction layout; draws with the screen's pens and font
+  through an offscreen bitmap, so scrolling doesn't flicker.
+
+## Contents
+
+- `ProjectExplorer/ProjectExplorer.readme`: this file
+- `ProjectExplorer/LICENSE`: public domain (The Unlicense)
+- `ProjectExplorer/Autodocs/projectexplorer.doc`: the class: attributes,
+  methods, events, functions
+- `ProjectExplorer/Include/projectexplorer.h`: the attributes, methods
+  and helper functions
+- `ProjectExplorer/Source/projectexplorer.c`: the class
+- `ProjectExplorer/Demo/projectexplorerdemo`: a ready-built example: a
+  tree whose drawers fill in when opened, buttons to add, rename and
+  remove entries, a context menu (`projectexplorerdemo SINGLE` for single
+  selection, `PALETTE` for an 8-bit screen)
+- `ProjectExplorer/Demo/projectexplorerdemo.c`, `Demo/makefile`: its
+  source; `make` in `Demo/` builds it
+
+## Using it
+
+1. Copy `Include/projectexplorer.h` and `Source/projectexplorer.c` into
+   your project and compile `projectexplorer.c` with the rest of your
+   program (C or C++).
+2. Open the interfaces the class uses (it uses your program's global
+   interface pointers): `IExec`, `IGraphics`, `IIntuition`, `IUtility`,
+   `IDiskfont` and `IScroller`. With newlib, `-lauto` does it.
+3. Make the class, then gadgets from it (example below).
+4. When the windows are gone: `FreeProjectExplorerClass()`.
+
+Example for step 3:
+
+    #include "projectexplorer.h"
+
+    Class *cl = InitProjectExplorerClass();
+
+    Object *tree = NewObject(cl, NULL,
+        GA_ID,             GID_TREE,
+        GA_RelVerify,      TRUE,
+        TREEA_MultiSelect, TRUE,
+        TAG_DONE);
+
+    struct TreeNode *drawer = TreeInsert(tree, win, NULL, TREE_SORTED,
+        TRNA_Label, "Images", TRNA_Drawer, TRUE, TAG_DONE);
+
+On `WMHI_GADGETUP` from the gadget, take its events with
+`TreeGetEvent()` until it returns `FALSE`. The class is private: objects
+are made with the class pointer, not by name.
+`Autodocs/projectexplorer.doc` describes everything; `Demo/` shows a
+complete program.
+
+`PROJECTEXPLORER_VERSION` and `PROJECTEXPLORER_REVISION` in
+`projectexplorer.h` tell which release a copy of the header belongs to.
+
+## License
+
+Public domain. Use it in any program, free or commercial, change it, and
+leave out credits if you like. See `LICENSE`.
+
+## History
+
+### 1.0 (20.12.2026)
+
+- First release, made from the tree gadget of iconed's project explorer.

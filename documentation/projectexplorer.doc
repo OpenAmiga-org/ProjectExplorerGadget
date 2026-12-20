@@ -1,0 +1,354 @@
+TABLE OF CONTENTS
+
+projectexplorer/--datasheet--
+projectexplorer/FreeProjectExplorerClass
+projectexplorer/InitProjectExplorerClass
+projectexplorer/TreeNextSelected
+projectexplorer/TREEM_GETEVENT
+projectexplorer/TREEM_INSERT
+projectexplorer/TREEM_KEY
+projectexplorer/TREEM_NODEAT
+projectexplorer/TREEM_SELECT
+projectexplorer/--datasheet--                   projectexplorer/--datasheet--
+
+    NAME
+	ProjectExplorer -- a tree of drawers and files for a project
+	explorer. (1.0)
+
+    SUPERCLASS
+	gadgetclass
+
+    DESCRIPTION
+	ProjectExplorer shows a tree of entries: drawers that open and
+	close, and the entries inside them. It is not a library: add
+	projectexplorer.c to your program's build and include
+	projectexplorer.h. The class is private, so objects are made with
+	the class pointer that InitProjectExplorerClass() returns:
+
+	    Object *tree = NewObject(cl, NULL, ...tags..., TAG_DONE);
+
+	It works as a child of a ReAction layout (GM_DOMAIN, GM_LAYOUT) and
+	draws with the screen's DrawInfo pens and font, or GA_TextAttr.
+	Vertical and horizontal scrollers (scroller.gadget) show inside the
+	gadget only when the tree does not fit. Rows are drawn through a
+	one-row offscreen bitmap, so scrolling doesn't flicker.
+
+	ENTRIES
+	A struct TreeNode is one entry: a label, your tn_UserData and the
+	TNF_ flags. Read the fields, but change them only with the methods.
+	Top-level entries are the children of an invisible root
+	(TREEA_Root); the methods take NULL as parent for it.
+
+	    TNF_DRAWER    can have children; shows an open/close mark
+	    TNF_OPEN      its children are shown
+	    TNF_LOADED    the class has asked for its children
+	    TNF_COLOR     the label has its own colour (tn_Color)
+	    TNF_SELECTED  in the selection
+
+	LAZY LOADING
+	A drawer starts without children. When the user opens it the first
+	time, the gadget sends TREEV_EXPAND: insert its children then, with
+	the drawer as parent. A loaded drawer without children shows no
+	mark. TRNA_Loaded FALSE asks for the children again on next open.
+	Insert or move nothing into a drawer that is not loaded: its
+	entries come when it is opened.
+
+	EVENTS
+	A mouse action that ends with an event ends the gadget with
+	GMR_VERIFY. With GA_RelVerify, window.class gives WMHI_GADGETUP with
+	the GA_ID (its code is not the event). The events are queued (32
+	kept): take all of them with TreeGetEvent() (TREEM_GETEVENT) until it
+	returns FALSE. A node removed meanwhile drops its events. The gadget
+	also sends OM_NOTIFY with GA_ID, TREEA_Event and TREEA_EventNode.
+
+	    TREEV_SELECT    a click changed the selection; te_Node is the
+	                    node clicked
+	    TREEV_ACTIVATE  double-click, or Return in TREEM_KEY
+	    TREEV_EXPAND    a drawer was opened the first time: insert its
+	                    children now
+	    TREEV_OPEN      a loaded drawer was opened
+	    TREEV_CLOSE     a drawer was closed (a selection inside it moves
+	                    to the drawer, without a TREEV_SELECT)
+	    TREEV_DROP      te_Node was dragged onto the drawer te_Target
+	                    (NULL: the root). The tree is not changed: move
+	                    the files, then TREEM_MOVE.
+
+	MULTIPLE SELECTION
+	With TREEA_MultiSelect TRUE every selected node has TNF_SELECTED and
+	TREEA_Selected is the current node. Click: just that node.
+	Ctrl+click: add or take out. Shift+click: the shown rows from the
+	anchor (the last plain or Ctrl click) to it; Ctrl+Shift+click adds
+	them. A click on a selected node keeps the selection until the button
+	is released without a drag, so the whole selection can be dragged.
+	A drawer that closes takes the selection inside it over. Hidden
+	nodes (inside a closed drawer) are not selected, except through
+	TREEA_Selected and TREESEL_ONLY. Read the selection with
+	TreeNextSelected() and TREEA_NumSelected; set it with TREEM_SELECT
+	or TRNA_Selected.
+
+	DRAG AND DROP
+	Dragging an entry onto a drawer, or onto the empty space below the
+	last entry (the root), highlights the target when the drop is
+	allowed. Never allowed: onto itself, into its own children, onto a
+	non-drawer, onto the parent it is in already. A selected entry
+	drags the whole selection: then te_DragId is not 0 and
+	TreeNextDropped(tree, &event, prev) gives the entries to move (not
+	those inside a dragged drawer). Take them when the TREEV_DROP
+	arrives: a later drag marks its entries anew. The drop is refused if
+	the target is one of them or inside one, or if none would move.
+
+	TREEA_DropHook can refuse more. It is called on Intuition's input
+	task with the tree as object and a struct TreeDropMsg (tdm_Source,
+	tdm_Target, tdm_DragId, tdm_Root) as message, and returns TRUE to
+	allow. It must not allocate, do DOS or call a method of the tree;
+	TreeNextDraggedIn(tdm_Root, tdm_DragId, prev) gives the dragged
+	entries.
+
+	LABELS
+	TRNA_Style: FSF_BOLD, FSF_ITALIC, FSF_UNDERLINED. TRNA_Pen: a
+	DrawInfo pen ID such as HIGHLIGHTTEXTPEN, -1 for none. TRNA_Color:
+	0x00RRGGBB, TNCOLOR_NONE for none; it wins over TRNA_Pen. On 16-,
+	24- and 32-bit screens the colour is drawn exactly; on palette
+	screens the class takes the nearest shared pen (ObtainBestPen) at a
+	layout and gives it back when the node goes or its colour changes.
+	Those pens belong to the screen: call TreeFreePens()
+	(TREEM_FREEPENS) before the window closes or iconifies while the
+	gadget lives on, and dispose of the gadget before its screen
+	closes. A selected entry is drawn with FILLTEXTPEN, in its style.
+	TRNA_Image: an image object drawn before the label, at most the
+	row's height (the font's height plus 2) high; not disposed.
+
+	MOUSE WHEEL
+	Through window.class's built-in scrolling (GM_HANDLESCROLL; give
+	the window WINDOW_BuiltInScroll, TRUE if it has an IDCMP hook), or
+	through TREEM_SCROLL.
+
+	GA_DISABLED
+	The gadget ignores the mouse but draws no ghosting.
+
+    TASKS
+	GM_GOACTIVE, GM_HANDLEINPUT, GM_GOINACTIVE and GM_HANDLESCROLL run
+	on Intuition's input task and never allocate. Call the other
+	methods through DoGadgetMethod() once the gadget is in a window (the
+	helpers in the header do this when given the window), so that it
+	redraws and is kept apart from the input task; IDoMethod() before.
+	TREEM_NODEAT is the one method that is safe from the input task
+	(a context menu hook).
+
+    ATTRIBUTES
+	GA_ID, GA_RelVerify, GA_Disabled, GA_TextAttr (gadgetclass)
+
+	TREEA_Selected (struct TreeNode *) (ISG)
+	    The current node; setting it selects just that node.
+
+	TREEA_Top (int32) (.SG)
+	    The first row shown.
+
+	TREEA_Event (uint32), TREEA_EventNode (struct TreeNode *),
+	TREEA_DropTarget (struct TreeNode *) (..G, N for the first two)
+	    The latest event. Use TreeGetEvent() for all of them.
+
+	TREEA_DropHook (struct Hook *) (IS.)
+	    Decides which drops are allowed (see DRAG AND DROP).
+
+	TREEA_DragDrop (BOOL) (IS.)
+	    Drag and drop on or off. Default TRUE.
+
+	TREEA_Root (struct TreeNode *) (..G)
+	    The invisible root.
+
+	TREEA_MinRows (uint32), TREEA_MinChars (uint32) (I..)
+	    The minimum size in rows (default 3) and characters (default
+	    10).
+
+	TREEA_Quiet (BOOL) (ISG)
+	    TRUE: no drawing while many changes are made; FALSE draws
+	    everything once.
+
+	TREEA_MultiSelect (BOOL) (IS.)
+	    Multiple selection. Default FALSE.
+
+	TREEA_NumSelected (uint32) (..G)
+	    How many nodes have TNF_SELECTED.
+
+    NODE TAGS (TREEM_INSERT, TREEM_SETNODE)
+	TRNA_Label (CONST_STRPTR, copied), TRNA_UserData (APTR),
+	TRNA_Drawer (BOOL), TRNA_Open (BOOL), TRNA_Loaded (BOOL),
+	TRNA_Image (Object *), TRNA_Style (uint32), TRNA_Pen (int32),
+	TRNA_Color (uint32), TRNA_Selected (BOOL)
+
+    METHODS
+	TREEM_INSERT       insert a node (TreeInsert())
+	TREEM_REMOVE       remove a node and its children (TreeRemove())
+	TREEM_CLEAR        remove the children of a node, NULL: all
+	                   (TreeClear())
+	TREEM_SETNODE      change a node (TreeSetNode())
+	TREEM_MOVE         move a node under another parent (TreeMove())
+	TREEM_MAKEVISIBLE  open its parents and scroll it into view; FALSE
+	                   if a parent is not loaded (TreeMakeVisible())
+	TREEM_KEY          a raw key (TreeKey())
+	TREEM_SCROLL       scroll by rows and pixels (TreeScroll())
+	TREEM_NODEAT       the entry at a window position (TreeNodeAt())
+	TREEM_GETEVENT     take the oldest event (TreeGetEvent())
+	TREEM_FREEPENS     give back palette pens (TreeFreePens())
+	TREEM_SELECT       change the selection (TreeSelect())
+
+    SEE ALSO
+	projectexplorer.h, Demo/projectexplorerdemo.c
+
+projectexplorer/FreeProjectExplorerClass     projectexplorer/FreeProjectExplorerClass
+
+    NAME
+	FreeProjectExplorerClass -- free the class.
+
+    SYNOPSIS
+	void FreeProjectExplorerClass(void);
+
+    FUNCTION
+	Frees the class made by InitProjectExplorerClass(). Dispose of all
+	its objects first; while objects remain, the class stays.
+
+    SEE ALSO
+	InitProjectExplorerClass()
+
+projectexplorer/InitProjectExplorerClass     projectexplorer/InitProjectExplorerClass
+
+    NAME
+	InitProjectExplorerClass -- make the class.
+
+    SYNOPSIS
+	Class *InitProjectExplorerClass(void);
+
+    FUNCTION
+	Makes the private class (once; later calls return the same class).
+	Open IExec, IGraphics, IIntuition, IUtility, IDiskfont and IScroller
+	before (libauto does).
+
+    RESULT
+	The class, or NULL.
+
+    SEE ALSO
+	FreeProjectExplorerClass()
+
+projectexplorer/TreeNextSelected                     projectexplorer/TreeNextSelected
+
+    NAME
+	TreeNextSelected -- walk the selection.
+
+    SYNOPSIS
+	struct TreeNode *TreeNextSelected(Object *tree, struct TreeNode *prev);
+
+    FUNCTION
+	The selected node after prev in display order (children after their
+	drawer), or the first one when prev is NULL. Collect the nodes
+	before changing the tree: a removed or moved node breaks the walk.
+	TreeNextNode(node) walks every node the same way.
+
+    RESULT
+	The node, or NULL after the last.
+
+    SEE ALSO
+	TreeNextDropped(), TREEA_NumSelected
+
+projectexplorer/TREEM_GETEVENT                       projectexplorer/TREEM_GETEVENT
+
+    NAME
+	TREEM_GETEVENT -- take the oldest event.
+
+    SYNOPSIS
+	BOOL TreeGetEvent(Object *tree, struct Window *win,
+	                  struct TreeEvent *event);
+
+	struct TreeEvent { uint32 te_Event; struct TreeNode *te_Node;
+	                   struct TreeNode *te_Target; uint32 te_DragId; };
+
+    FUNCTION
+	Copies the oldest queued event into event and takes it off the
+	queue. Call it on WMHI_GADGETUP until it returns FALSE.
+
+    RESULT
+	TRUE if an event was taken.
+
+projectexplorer/TREEM_INSERT                           projectexplorer/TREEM_INSERT
+
+    NAME
+	TREEM_INSERT -- insert a node.
+
+    SYNOPSIS
+	struct TreeNode *TreeInsert(Object *tree, struct Window *win,
+	    struct TreeNode *parent, struct TreeNode *after, Tag tag1, ...);
+	struct TreeNode *TreeInsertA(Object *tree, struct Window *win,
+	    struct TreeNode *parent, struct TreeNode *after,
+	    struct TagItem *tags);
+
+    FUNCTION
+	Inserts a node under parent (NULL: the root) after the node after,
+	or at TREE_FIRST, TREE_LAST or TREE_SORTED (drawers first, then by
+	label without case). The tags are the node tags; end the list with
+	TAG_DONE. win may be NULL before the gadget is in a window.
+	TreeSetNode(tree, win, node, tag1, ...) changes a node with the same
+	tags.
+
+    RESULT
+	The new node, or NULL (no memory).
+
+projectexplorer/TREEM_KEY                                 projectexplorer/TREEM_KEY
+
+    NAME
+	TREEM_KEY -- a key for the tree.
+
+    SYNOPSIS
+	uint32 TreeKey(Object *tree, struct Window *win, uint32 code,
+	               uint32 qualifier);
+
+    FUNCTION
+	Pass the raw key code of WMHI_RAWKEY and WINDOW_Qualifier. Cursor
+	up and down move the selection (Alt: a page; Shift: a page with
+	single selection, else it extends the selection), cursor left
+	closes the drawer or goes to the parent, cursor right opens it or
+	goes to the first child, Return and Enter give TREEV_ACTIVATE, and
+	Space adds or takes out the current node (multiple selection).
+
+    RESULT
+	The TREEV_ event (not queued), TREEV_NONE if the key was not used.
+	TREEA_EventNode tells its node.
+
+projectexplorer/TREEM_NODEAT                           projectexplorer/TREEM_NODEAT
+
+    NAME
+	TREEM_NODEAT -- the entry at a window position.
+
+    SYNOPSIS
+	struct TreeNode *TreeNodeAt(Object *tree, int32 x, int32 y,
+	                            uint32 *where);
+
+    FUNCTION
+	Safe from a WA_ContextMenuHook on Intuition's input task: it takes
+	no semaphore, allocates nothing and does no DOS. *where gets
+	TREEHIT_NODE, TREEHIT_ROOT (empty space below the last entry),
+	TREEHIT_OUTSIDE (not over the list) or TREEHIT_BUSY (your task was
+	changing the tree right then). The node is only good while the tree
+	does not change: check it again when the menu pick arrives.
+
+    RESULT
+	The node, or NULL.
+
+projectexplorer/TREEM_SELECT                           projectexplorer/TREEM_SELECT
+
+    NAME
+	TREEM_SELECT -- change the selection.
+
+    SYNOPSIS
+	void TreeSelect(Object *tree, struct Window *win,
+	                struct TreeNode *node, uint32 mode);
+
+    FUNCTION
+	TREESEL_ONLY    just node (NULL: none); it becomes current
+	TREESEL_ADD     add node; it becomes current
+	TREESEL_REMOVE  take node out
+	TREESEL_TOGGLE  add or take out
+	TREESEL_CLEAR   none selected
+
+	For a context menu: when the node under the pointer is not
+	selected, select just it with TREESEL_ONLY when the menu pick
+	arrives, then act on the selection.

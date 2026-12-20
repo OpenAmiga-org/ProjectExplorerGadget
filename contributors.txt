@@ -1,0 +1,4 @@
+Contributors:
+
+ Björn Hagström 'Orgin':      Original ProjectExplorer implementation
+ Claude (Anthropic):          Coding, documentation
