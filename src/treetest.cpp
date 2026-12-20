@@ -375,7 +375,7 @@ int main(int argc, char **argv)
         WA_DepthGadget, TRUE,
         WA_SizeGadget, TRUE,
         WA_Activate, TRUE,
-        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_RAWKEY | IDCMP_GADGETUP | IDCMP_EXTENDEDMOUSE,
+        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_RAWKEY | IDCMP_GADGETUP | IDCMP_EXTENDEDMOUSE | IDCMP_MENUPICK,
         WA_ContextMenuHook, &ctxhook,
         WINDOW_BuiltInScroll, TRUE,
         WINDOW_Position, WPOS_CENTERSCREEN,
