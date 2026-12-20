@@ -1150,6 +1150,23 @@ static void UpdateDrop(Object *o, struct TreeData *d, struct GadgetInfo *gi, int
     Redraw(d, gi, DRAW_LIST);
 }
 
+static void StartDrag(struct TreeData *d)
+{
+    struct TreeNode *n;
+
+    d->dragging = TRUE;
+    if (d->multi && (d->press->tn_Flags & TNF_SELECTED))
+    {
+        /* The whole selection goes: marked with a new id. */
+        if (++d->nextdragid == 0)
+            d->nextdragid = 1;
+        d->dragid = d->nextdragid;
+        for (n = TreeNextNode(&d->root); n != NULL; n = TreeNextNode(n))
+            if (n->tn_Flags & TNF_SELECTED)
+                n->tn_DragId = d->dragid;
+    }
+}
+
 static void EndDrag(struct TreeData *d, struct GadgetInfo *gi)
 {
     BOOL shown = d->dragging && d->dropvalid;
@@ -1327,6 +1344,14 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *msg)
     switch (ie->ie_Class)
     {
     case IECLASS_RAWMOUSE:
+        if (!d->dragging && (d->dragdrop || d->dragout) && ie->ie_Code != MENUDOWN &&
+            (x - d->pressx > DRAG_START || d->pressx - x > DRAG_START ||
+             y - d->pressy > DRAG_START || d->pressy - y > DRAG_START))
+            StartDrag(d);
+        /* Where the pointer is now, also on the release: a fast drag may
+           bring no move event between it and the last one. */
+        if (d->dragging && ie->ie_Code != MENUDOWN)
+            UpdateDrop(o, d, msg->gpi_GInfo, x, y);
         if (ie->ie_Code == SELECTUP || ie->ie_Code == MENUDOWN)
         {
             n = d->press;
@@ -1355,24 +1380,6 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *msg)
             EndDrag(d, msg->gpi_GInfo);
             return Report(cl, o, msg, dragged ? TREEV_NONE : TREEV_SELECT, n);
         }
-        if (!d->dragging && (d->dragdrop || d->dragout) &&
-            (x - d->pressx > DRAG_START || d->pressx - x > DRAG_START ||
-             y - d->pressy > DRAG_START || d->pressy - y > DRAG_START))
-        {
-            d->dragging = TRUE;
-            if (d->multi && (d->press->tn_Flags & TNF_SELECTED))
-            {
-                /* The whole selection goes: marked with a new id. */
-                if (++d->nextdragid == 0)
-                    d->nextdragid = 1;
-                d->dragid = d->nextdragid;
-                for (n = TreeNextNode(&d->root); n != NULL; n = TreeNextNode(n))
-                    if (n->tn_Flags & TNF_SELECTED)
-                        n->tn_DragId = d->dragid;
-            }
-        }
-        if (d->dragging)
-            UpdateDrop(o, d, msg->gpi_GInfo, x, y);
         break;
     case IECLASS_TIMER:
         /* Scrolls while the pointer is held above or below the list. */
