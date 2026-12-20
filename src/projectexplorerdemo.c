@@ -62,6 +62,18 @@ static int serial = 0;
 enum {K_FOLDER, K_C, K_H, K_DOC, K_MAKE, K_LOG, K_OTHER, K_COUNT};
 #define FIA_Kind (TAG_USER + 0x50450001)
 
+/* The read-only SDK folder: nothing goes into it or out of it. Read by
+   the drop hook on the input task (pointer compares only). */
+static struct TreeNode *volatile sdk;
+
+static BOOL InSdk(struct TreeNode *n)
+{
+    for (; n != NULL; n = n->tn_Parent)
+        if (n == sdk)
+            return TRUE;
+    return FALSE;
+}
+
 static Class *iconclass;
 static Object *icons[K_COUNT];
 
@@ -79,48 +91,60 @@ static void IconBox(struct RastPort *rp, int32 x0, int32 y0, int32 x1, int32 y1)
         IGraphics->RectFill(rp, x0, y0, x1, y1);
 }
 
-static void DrawIcon(struct Image *im, uint32 kind, struct impDraw *msg)
+static void DrawIcon(struct Image *im, uint32 kind, struct impDraw *msg, int32 w, int32 h)
 {
     static const uint32 bands[K_COUNT] = {0, 0x3060C0, 0x8040A0, 0x40A040, 0xD08020, 0x909090, 0};
     struct RastPort *rp = msg->imp_RPort;
     uint16 *pens = msg->imp_DrInfo != NULL ? msg->imp_DrInfo->dri_Pens : NULL;
     int32 x0 = im->LeftEdge + msg->imp_Offset.X, y0 = im->TopEdge + msg->imp_Offset.Y;
-    int32 w = im->Width, h = im->Height, x1 = x0 + w - 1, y1 = y0 + h - 1, fold = w / 3;
-    BOOL rgb = IGraphics->GetBitMapAttr(rp->BitMap, BMA_DEPTH) > 8 || pens == NULL;
+    int32 x1 = x0 + w - 1, y1 = y0 + h - 1, fold = w / 3;
+    BOOL rgb = IGraphics->GetBitMapAttr(rp->BitMap, BMA_DEPTH) > 8;
+    /* Pens without a DrawInfo: 1 dark, 2 light (the Workbench order). On
+       a selected row of a palette screen the fill pen is the background. */
+    uint16 dark = pens != NULL ? pens[SHADOWPEN] : 1, light = pens != NULL ? pens[SHINEPEN] : 2;
+    uint16 fill = pens == NULL ? 2 : msg->imp_State == IDS_SELECTED ? pens[SHINEPEN] : pens[FILLPEN];
+    uint16 band = pens == NULL ? 1 : msg->imp_State == IDS_SELECTED ? pens[TEXTPEN] : pens[FILLPEN];
     uint8 apen = (uint8)IGraphics->GetAPen(rp);
+    BOOL fgcolor = (rp->Flags & RPF_USE_FGCOLOR) != 0;
+    uint32 fgrgb = 0;
+
+    if (fgcolor)
+        IGraphics->GetRPAttrs(rp, RPTAG_APenColor, &fgrgb, TAG_DONE);
 
     if (kind == K_FOLDER)
     {
         int32 top = y0 + h / 4;
 
-        IconPen(rp, rgb, 0x8A6418, rgb ? 0 : pens[SHADOWPEN]);         /* outline */
+        IconPen(rp, rgb, 0x8A6418, dark);                             /* outline */
         IconBox(rp, x0, y0 + 1, x0 + w / 2, top);                     /* tab */
         IconBox(rp, x0, top, x1, y1 - 1);
-        IconPen(rp, rgb, 0xF0C050, rgb ? 0 : pens[FILLPEN]);           /* body */
+        IconPen(rp, rgb, 0xF0C050, fill);                             /* body */
         IconBox(rp, x0 + 1, y0 + 2, x0 + w / 2 - 1, top);
         IconBox(rp, x0 + 1, top + 1, x1 - 1, y1 - 2);
     }
     else
     {
         x0++, x1--;
-        IconPen(rp, rgb, 0x606060, rgb ? 0 : pens[SHADOWPEN]);         /* outline */
+        IconPen(rp, rgb, 0x606060, dark);                             /* outline */
         IconBox(rp, x0, y0, x1 - fold, y1);
         IconBox(rp, x0, y0 + fold, x1, y1);
-        IconPen(rp, rgb, 0xFFFFFF, rgb ? 0 : pens[SHINEPEN]);          /* page */
+        IconPen(rp, rgb, 0xFFFFFF, light);                            /* page */
         IconBox(rp, x0 + 1, y0 + 1, x1 - fold - 1, y1 - 1);
         IconBox(rp, x0 + 1, y0 + fold + 1, x1 - 1, y1 - 1);
-        IconPen(rp, rgb, 0xB0B0B0, rgb ? 0 : pens[SHADOWPEN]);         /* the fold */
+        IconPen(rp, rgb, 0xB0B0B0, dark);                             /* the fold */
         IconBox(rp, x1 - fold, y0 + 1, x1 - fold, y0 + fold);
         IconBox(rp, x1 - fold, y0 + fold, x1 - 1, y0 + fold);
         if (bands[kind] != 0)
         {
-            IconPen(rp, rgb, bands[kind], rgb ? 0 : pens[FILLPEN]);    /* file type */
+            IconPen(rp, rgb, bands[kind], band);                      /* file type */
             IconBox(rp, x0 + 2, y1 - h / 3, x1 - 2, y1 - 2);
         }
     }
     /* Leave the RastPort as it was: the tree draws the label next. */
     IGraphics->SetAPen(rp, apen);
     rp->Flags &= ~RPF_USE_FGCOLOR;
+    if (fgcolor)
+        IGraphics->SetRPAttrs(rp, RPTAG_APenColor, fgrgb, TAG_DONE);
 }
 
 static uint32 IconDispatch(Class *cl, Object *o, Msg msg)
@@ -137,14 +161,19 @@ static uint32 IconDispatch(Class *cl, Object *o, Msg msg)
         }
         return (uint32)o;
     case IM_DRAW:
+        DrawIcon((struct Image *)o, *(uint32 *)INST_DATA(cl, o), (struct impDraw *)msg,
+            ((struct Image *)o)->Width, ((struct Image *)o)->Height);
+        return 0;
     case IM_DRAWFRAME:
-        DrawIcon((struct Image *)o, *(uint32 *)INST_DATA(cl, o), (struct impDraw *)msg);
+        DrawIcon((struct Image *)o, *(uint32 *)INST_DATA(cl, o), (struct impDraw *)msg,
+            ((struct impDraw *)msg)->imp_Dimensions.Width, ((struct impDraw *)msg)->imp_Dimensions.Height);
         return 0;
     }
     return IIntuition->IDoSuperMethodA(cl, o, msg);
 }
 
-/* The icons, as high as the font: the tree's rows are its height plus 2. */
+/* The icons, as high as the tree's font: its rows are that plus 2 (an
+   image higher than a row is not drawn). */
 static void MakeIcons(uint16 size)
 {
     int k;
@@ -249,6 +278,13 @@ static void RemoveSelected(void)
     if ((list = Collect(NULL, &count)) == NULL)
         return;
     for (i = 0; i < count; i++)
+        if (InSdk(list[i]))
+        {
+            free(list);
+            Status("The SDK folder is read-only%s%s", "", "");
+            return;
+        }
+    for (i = 0; i < count; i++)
         TreeRemove(tree, win, list[i]);
     free(list);
     snprintf(num, sizeof(num), "%lu", (unsigned long)count);
@@ -350,6 +386,11 @@ static void Rename(struct TreeNode *n)
 
     if (n == NULL)
         return;
+    if (InSdk(n))
+    {
+        Status("The SDK folder is read-only%s%s", "", "");
+        return;
+    }
     snprintf(name, sizeof(name), "%s (renamed, with a longer label)", n->tn_Label);
     TreeSetNode(tree, win, n, TRNA_Label, name, TAG_DONE);
 }
@@ -420,14 +461,20 @@ static void Event(const struct TreeEvent *e)
     Status("Event %s: %s", what, name);
 }
 
-/* Nothing may be dropped into the read-only SDK folder or below it (to try
-   the hook; it runs on the input task, so it only reads the tree). */
+/* Nothing may be dropped into the read-only SDK folder or dragged out of
+   it (to try the hook; it runs on the input task, so it only reads the
+   tree and calls no method of it). */
 static uint32 DropFunc(struct Hook *hook, Object *o, struct TreeDropMsg *msg)
 {
-    struct TreeNode *t;
+    struct TreeNode *n;
 
-    for (t = msg->tdm_Target; t != NULL; t = t->tn_Parent)
-        if (t->tn_Label != NULL && strcmp((const char *)t->tn_Label, "SDK (read-only)") == 0)
+    if (msg->tdm_Target != NULL && InSdk(msg->tdm_Target))
+        return FALSE;
+    if (msg->tdm_DragId == 0)
+        return !InSdk(msg->tdm_Source);
+    for (n = TreeNextDraggedIn(msg->tdm_Root, msg->tdm_DragId, NULL); n != NULL;
+         n = TreeNextDraggedIn(msg->tdm_Root, msg->tdm_DragId, n))
+        if (InSdk(n))
             return FALSE;
     return TRUE;
 }
@@ -497,6 +544,11 @@ static void ContextPick(uint32 id, struct TreeNode *n)
     {
     case CTX_NEWDRAWER:
         /* Not into a drawer that has not got its entries yet. */
+        if (InSdk(n))
+        {
+            Status("The SDK folder is read-only%s%s", "", "");
+            return;
+        }
         if (n == NULL || (n->tn_Flags & (TNF_DRAWER | TNF_LOADED)) == (TNF_DRAWER | TNF_LOADED))
         {
             struct TreeNode *c = AddEntry(n, TRUE);
@@ -526,7 +578,7 @@ static void ContextPick(uint32 id, struct TreeNode *n)
 static void Fill(void)
 {
     AddFile(NULL, TREE_SORTED, "include", TRUE, F_PLAIN);
-    AddFile(NULL, TREE_SORTED, "SDK (read-only)", TRUE, F_PLAIN);
+    sdk = AddFile(NULL, TREE_SORTED, "SDK (read-only)", TRUE, F_PLAIN);
     AddFile(NULL, TREE_SORTED, "src", TRUE, F_PLAIN);
     AddFile(NULL, TREE_SORTED, "build.log", FALSE, F_GENERATED);
     AddFile(NULL, TREE_SORTED, "CHANGES.md", FALSE, F_MODIFIED);
@@ -628,7 +680,14 @@ int main(int argc, char **argv)
             IIntuition->CloseScreen(scr);
         return 20;
     }
-    MakeIcons(win->WScreen->RastPort.Font->tf_YSize);
+    {
+        /* The tree's font is the screen's DrawInfo font (no GA_TextAttr). */
+        struct DrawInfo *dri = IIntuition->GetScreenDrawInfo(win->WScreen);
+
+        MakeIcons(dri != NULL && dri->dri_Font != NULL ? dri->dri_Font->tf_YSize : 8);
+        if (dri != NULL)
+            IIntuition->FreeScreenDrawInfo(win->WScreen, dri);
+    }
     Fill();
     snprintf(text, sizeof(text), "Screen depth %lu. Right-click for the context menu",
         (unsigned long)IGraphics->GetBitMapAttr(win->WScreen->RastPort.BitMap, BMA_DEPTH));
@@ -684,6 +743,11 @@ int main(int argc, char **argv)
                             Status("Open the folder first%s%s", "", "");
                             break;
                         }
+                        if (InSdk(parent))
+                        {
+                            Status("The SDK folder is read-only%s%s", "", "");
+                            break;
+                        }
 
                         if ((n = AddEntry(parent, (result & WMHI_GADGETMASK) == GID_NEWDRAWER)) != NULL)
                             TreeMakeVisible(tree, win, n);
@@ -711,6 +775,7 @@ int main(int argc, char **argv)
                     }
                     break;
                 case GID_CLEAR:
+                    sdk = NULL;
                     TreeClear(tree, win, NULL);
                     break;
                 }
