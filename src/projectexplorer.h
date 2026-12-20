@@ -114,6 +114,11 @@
      TREEV_DROP      TREEA_EventNode was dragged onto the drawer
                      TREEA_DropTarget (NULL: the root). The tree is not
                      changed: move the files, then TREEM_MOVE.
+     TREEV_DROPOUT   (TREEA_DragOut) TREEA_EventNode was dragged out and
+                     released outside the gadget, at te_X, te_Y (window
+                     coordinates; also TREEA_DropX/Y). The application
+                     decides what it means, for instance a drop on another
+                     of its gadgets. The tree is not changed.
 
    Multiple selection (TREEA_MultiSelect, TRUE)
      Every selected node has TNF_SELECTED; TREEA_Selected is the current
@@ -148,6 +153,12 @@
      target is one of them or inside one, or all are in it already. The
      entries are marked when the drag starts, so take them when the
      TREEV_DROP arrives: a later drag of some of them marks them anew.
+     With TREEA_DragOut TRUE a drag may also end outside the gadget:
+     nothing is highlighted there, the list scrolls only while the pointer
+     is just above or below it, and a release outside the gadget's box
+     gives TREEV_DROPOUT (te_DragId and TreeNextDropped() as for a
+     TREEV_DROP; the drop hook is not asked). TREEA_DragDrop FALSE with
+     TREEA_DragOut TRUE: entries can only be dragged out.
      TREEA_DropHook can
      refuse more: it is called with the tree as object and a struct
      TreeDropMsg as message, on Intuition's input task (same rules as
@@ -251,6 +262,9 @@ struct TreeNode
 #define TREEA_Quiet       (TREEA_Dummy + 11) /* ISG  BOOL: no drawing (many changes); FALSE redraws */
 #define TREEA_MultiSelect (TREEA_Dummy + 12) /* IS.  BOOL, default FALSE */
 #define TREEA_NumSelected (TREEA_Dummy + 13) /* ..G  uint32: nodes with TNF_SELECTED */
+#define TREEA_DragOut     (TREEA_Dummy + 14) /* ISG  BOOL, default FALSE: TREEV_DROPOUT */
+#define TREEA_DropX       (TREEA_Dummy + 15) /* ..G  int32: window x of the last TREEV_DROPOUT */
+#define TREEA_DropY       (TREEA_Dummy + 16) /* ..G  int32: window y of the last TREEV_DROPOUT */
 
 /* Node tags (TREEM_INSERT, TREEM_SETNODE) */
 #define TRNA_Label    (TREEA_Dummy + 101)  /* CONST_STRPTR, copied */
@@ -274,6 +288,7 @@ struct TreeNode
 #define TREEV_OPEN     4
 #define TREEV_CLOSE    5
 #define TREEV_DROP     6
+#define TREEV_DROPOUT  7
 
 /* TREEM_NODEAT results */
 #define TREEHIT_OUTSIDE 0
@@ -371,7 +386,8 @@ struct TreeEvent      /* TREEM_GETEVENT */
     uint32 te_Event;              /* TREEV_ */
     struct TreeNode *te_Node;
     struct TreeNode *te_Target;   /* TREEV_DROP: the drawer, NULL: root */
-    uint32 te_DragId;             /* TREEV_DROP of a selection: see TreeNextDropped() */
+    uint32 te_DragId;             /* TREEV_DROP(OUT) of a selection: see TreeNextDropped() */
+    int32 te_X, te_Y;             /* TREEV_DROPOUT: where, window coordinates */
 };
 
 struct tpSelect       /* TREEM_SELECT */
@@ -537,7 +553,7 @@ static inline struct TreeNode *TreeNextSelected(Object *tree, struct TreeNode *p
     return n;
 }
 
-/* The entries a TREEV_DROP moves, prev NULL for the first: te_Node alone,
+/* The entries a TREEV_DROP moves (or a TREEV_DROPOUT carries), prev NULL for the first: te_Node alone,
    or the dragged selection without the entries inside dragged drawers
    (they go with them). As it was at the drop, whatever was selected
    since. Collect them before moving any. */

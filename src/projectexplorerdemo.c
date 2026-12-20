@@ -224,7 +224,7 @@ static struct TreeNode *volatile hooknode;
 
 static const char *EventName(uint32 ev)
 {
-    static const char *names[] = {"none", "select", "activate", "expand", "open", "close", "drop"};
+    static const char *names[] = {"none", "select", "activate", "expand", "open", "close", "drop", "drop out"};
 
     return ev < sizeof(names) / sizeof(names[0]) ? names[ev] : "?";
 }
@@ -410,6 +410,28 @@ static void Event(const struct TreeEvent *e)
         if (n != NULL)
             Expand(n);
         break;
+    case TREEV_DROPOUT:
+        /* Dragged out of the tree (TREEA_DragOut): an application would
+           look up its own gadget under te_X, te_Y; this one names it. */
+        if (n != NULL)
+        {
+            struct TreeNode **list;
+            struct Gadget *g = (struct Gadget *)status;
+            uint32 count = 0;
+            char where[60];
+
+            if ((list = Collect(e, &count)) == NULL)
+                return;
+            free(list);
+            if (e->te_X >= g->LeftEdge && e->te_X < g->LeftEdge + g->Width &&
+                e->te_Y >= g->TopEdge && e->te_Y < g->TopEdge + g->Height)
+                snprintf(where, sizeof(where), "onto the status bar");
+            else
+                snprintf(where, sizeof(where), "outside the tree at %ld,%ld", (long)e->te_X, (long)e->te_Y);
+            snprintf(tname, sizeof(tname), "%lu %s", (unsigned long)count, count == 1 ? "entry" : "entries");
+            Status("Dragged %s %s", tname, where);
+        }
+        return;
     case TREEV_DROP:
         if (n == NULL)
             return;
@@ -449,7 +471,7 @@ static void Event(const struct TreeEvent *e)
         /* A double-click on a drawer opens it, as the right cursor key. */
         if (n != NULL && (n->tn_Flags & TNF_DRAWER) && (ev = TreeKey(tree, win, 0x4E, 0)) != TREEV_NONE)
         {
-            struct TreeEvent k = {ev, n, NULL, 0};
+            struct TreeEvent k = {ev, n, NULL, 0, 0, 0};
 
             Event(&k);
             return;
@@ -632,6 +654,7 @@ int main(int argc, char **argv)
     ctxmenu = MakeContextMenu();
     tree = (Object *)IIntuition->NewObject(cl, NULL, GA_ID, GID_TREE, GA_RelVerify, TRUE,
         TREEA_DropHook, &drophook,
+        TREEA_DragOut, TRUE,
         TREEA_MultiSelect, !HasArg(argc, argv, "SINGLE"), TAG_DONE);
     wobj = WindowObject,
         WA_Title, "ProjectExplorer demo",
@@ -708,7 +731,7 @@ int main(int argc, char **argv)
                     done = TRUE;
                 else
                 {
-                    struct TreeEvent k = {TREEV_NONE, NULL, NULL, 0};
+                    struct TreeEvent k = {TREEV_NONE, NULL, NULL, 0, 0, 0};
                     uint32 qual = 0;
 
                     IIntuition->GetAttr(WINDOW_Qualifier, wobj, &qual);

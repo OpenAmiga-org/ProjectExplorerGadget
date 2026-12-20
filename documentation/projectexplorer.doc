@@ -73,6 +73,11 @@ projectexplorer/--datasheet--                   projectexplorer/--datasheet--
 	    TREEV_DROP      te_Node was dragged onto the drawer te_Target
 	                    (NULL: the root). The tree is not changed: move
 	                    the files, then TREEM_MOVE.
+	    TREEV_DROPOUT   (TREEA_DragOut) te_Node was dragged out and
+	                    released outside the gadget, at te_X, te_Y
+	                    (window coordinates). The application decides
+	                    what it means, for instance a drop on another of
+	                    its gadgets. The tree is not changed.
 
 	MULTIPLE SELECTION
 	With TREEA_MultiSelect TRUE every selected node has TNF_SELECTED and
@@ -97,6 +102,14 @@ projectexplorer/--datasheet--                   projectexplorer/--datasheet--
 	those inside a dragged drawer). Take them when the TREEV_DROP
 	arrives: a later drag marks its entries anew. The drop is refused if
 	the target is one of them or inside one, or if none would move.
+
+	With TREEA_DragOut TRUE a drag may also end outside the gadget:
+	nothing is highlighted there, the list scrolls only while the
+	pointer is just above or below it, and a release outside the
+	gadget's box gives TREEV_DROPOUT, with te_DragId and
+	TreeNextDropped() as for TREEV_DROP (the drop hook is not asked).
+	TREEA_DragDrop FALSE with TREEA_DragOut TRUE: entries can only be
+	dragged out, not moved inside the tree.
 
 	TREEA_DropHook can refuse more. It is called on Intuition's input
 	task with the tree as object and a struct TreeDropMsg (tdm_Source,
@@ -153,7 +166,15 @@ projectexplorer/--datasheet--                   projectexplorer/--datasheet--
 	    Decides which drops are allowed (see DRAG AND DROP).
 
 	TREEA_DragDrop (BOOL) (ISG)
-	    Drag and drop on or off. Default TRUE.
+	    Drag and drop inside the tree on or off. Default TRUE.
+
+	TREEA_DragOut (BOOL) (ISG)
+	    Entries can be dragged out of the gadget: a release outside it
+	    gives TREEV_DROPOUT. Default FALSE.
+
+	TREEA_DropX, TREEA_DropY (int32) (..G)
+	    Where the latest TREEV_DROPOUT was released, in window
+	    coordinates (each queued event has its own in te_X, te_Y).
 
 	TREEA_Root (struct TreeNode *) (..G)
 	    The invisible root.
@@ -241,7 +262,8 @@ projectexplorer/TREEM_GETEVENT                       projectexplorer/TREEM_GETEV
 	                  struct TreeEvent *event);
 
 	struct TreeEvent { uint32 te_Event; struct TreeNode *te_Node;
-	                   struct TreeNode *te_Target; uint32 te_DragId; };
+	                   struct TreeNode *te_Target; uint32 te_DragId;
+	                   int32 te_X, te_Y; };
 
     FUNCTION
 	Copies the oldest queued event into event and takes it off the
@@ -348,7 +370,8 @@ projectexplorer/TreeNextDropped                       projectexplorer/TreeNextDr
 	    uint32 dragid, struct TreeNode *prev);
 
     FUNCTION
-	For a TREEV_DROP event: the entry after prev that the drop moves,
+	For a TREEV_DROP or TREEV_DROPOUT event: the entry after prev that
+	the drop moves (or carries out),
 	or the first one when prev is NULL. Without a dragged selection
 	(te_DragId 0) that is te_Node alone; with one, the dragged entries
 	in display order, without those inside a dragged drawer (they go
