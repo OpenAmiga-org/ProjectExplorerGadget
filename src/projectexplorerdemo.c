@@ -11,10 +11,13 @@
 ** Public domain: see LICENSE in the release archive.
 */
 
-/* The gadget in a ReAction window, for trying it out (multiple selection;
-   SINGLE for one). Drawers fill in when first opened; drag entries
-   onto drawers (or below the last entry); the context menu works on the
-   entry under the pointer; cursor keys and Return work in the window. */
+/* The gadget in a ReAction window as the project tree of a software IDE:
+   a made-up C project whose folders fill in when first opened (as if
+   read from disk), with version-control states shown as label colours.
+   Multiple selection (SINGLE for one); drag entries onto folders (or below
+   the last entry; the read-only SDK folder refuses them); the context
+   menu works on the entry under the pointer; cursor keys and Return work
+   in the window. Nothing on disk is touched. */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,6 +28,8 @@
 #include <graphics/displayinfo.h>
 #include <intuition/intuition.h>
 #include <intuition/menuclass.h>
+#include <intuition/imageclass.h>
+#include <graphics/rpattr.h>
 #include <classes/window.h>
 #include <gadgets/layout.h>
 #include <gadgets/button.h>
@@ -33,6 +38,7 @@
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
+#include <proto/utility.h>
 #include <proto/window.h>
 #include <proto/layout.h>
 #include <proto/button.h>
@@ -46,6 +52,140 @@ static Object *tree, *status;
 static struct Window *win;
 static Object *ctxmenu;
 static int serial = 0;
+
+/* ---- File icons (TRNA_Image): a small image class of the demo's own ----
+
+   Any imageclass object will do; this one draws a folder or a page with a
+   coloured band for the file type, in RGB on 16- to 32-bit screens and
+   with the screen's DrawInfo pens on palette screens. One object per kind
+   is shared by all nodes (the tree does not dispose of images). */
+enum {K_FOLDER, K_C, K_H, K_DOC, K_MAKE, K_LOG, K_OTHER, K_COUNT};
+#define FIA_Kind (TAG_USER + 0x50450001)
+
+static Class *iconclass;
+static Object *icons[K_COUNT];
+
+static void IconPen(struct RastPort *rp, BOOL rgb, uint32 color, uint16 pen)
+{
+    if (rgb)
+        IGraphics->SetRPAttrs(rp, RPTAG_APenColor, 0xFF000000 | color, TAG_DONE);
+    else
+        IGraphics->SetAPen(rp, pen);
+}
+
+static void IconBox(struct RastPort *rp, int32 x0, int32 y0, int32 x1, int32 y1)
+{
+    if (x1 >= x0 && y1 >= y0)
+        IGraphics->RectFill(rp, x0, y0, x1, y1);
+}
+
+static void DrawIcon(struct Image *im, uint32 kind, struct impDraw *msg)
+{
+    static const uint32 bands[K_COUNT] = {0, 0x3060C0, 0x8040A0, 0x40A040, 0xD08020, 0x909090, 0};
+    struct RastPort *rp = msg->imp_RPort;
+    uint16 *pens = msg->imp_DrInfo != NULL ? msg->imp_DrInfo->dri_Pens : NULL;
+    int32 x0 = im->LeftEdge + msg->imp_Offset.X, y0 = im->TopEdge + msg->imp_Offset.Y;
+    int32 w = im->Width, h = im->Height, x1 = x0 + w - 1, y1 = y0 + h - 1, fold = w / 3;
+    BOOL rgb = IGraphics->GetBitMapAttr(rp->BitMap, BMA_DEPTH) > 8 || pens == NULL;
+    uint8 apen = (uint8)IGraphics->GetAPen(rp);
+
+    if (kind == K_FOLDER)
+    {
+        int32 top = y0 + h / 4;
+
+        IconPen(rp, rgb, 0x8A6418, rgb ? 0 : pens[SHADOWPEN]);         /* outline */
+        IconBox(rp, x0, y0 + 1, x0 + w / 2, top);                     /* tab */
+        IconBox(rp, x0, top, x1, y1 - 1);
+        IconPen(rp, rgb, 0xF0C050, rgb ? 0 : pens[FILLPEN]);           /* body */
+        IconBox(rp, x0 + 1, y0 + 2, x0 + w / 2 - 1, top);
+        IconBox(rp, x0 + 1, top + 1, x1 - 1, y1 - 2);
+    }
+    else
+    {
+        x0++, x1--;
+        IconPen(rp, rgb, 0x606060, rgb ? 0 : pens[SHADOWPEN]);         /* outline */
+        IconBox(rp, x0, y0, x1 - fold, y1);
+        IconBox(rp, x0, y0 + fold, x1, y1);
+        IconPen(rp, rgb, 0xFFFFFF, rgb ? 0 : pens[SHINEPEN]);          /* page */
+        IconBox(rp, x0 + 1, y0 + 1, x1 - fold - 1, y1 - 1);
+        IconBox(rp, x0 + 1, y0 + fold + 1, x1 - 1, y1 - 1);
+        IconPen(rp, rgb, 0xB0B0B0, rgb ? 0 : pens[SHADOWPEN]);         /* the fold */
+        IconBox(rp, x1 - fold, y0 + 1, x1 - fold, y0 + fold);
+        IconBox(rp, x1 - fold, y0 + fold, x1 - 1, y0 + fold);
+        if (bands[kind] != 0)
+        {
+            IconPen(rp, rgb, bands[kind], rgb ? 0 : pens[FILLPEN]);    /* file type */
+            IconBox(rp, x0 + 2, y1 - h / 3, x1 - 2, y1 - 2);
+        }
+    }
+    /* Leave the RastPort as it was: the tree draws the label next. */
+    IGraphics->SetAPen(rp, apen);
+    rp->Flags &= ~RPF_USE_FGCOLOR;
+}
+
+static uint32 IconDispatch(Class *cl, Object *o, Msg msg)
+{
+    uint32 *kind;
+
+    switch (msg->MethodID)
+    {
+    case OM_NEW:
+        if ((o = (Object *)IIntuition->IDoSuperMethodA(cl, o, msg)) != NULL)
+        {
+            kind = (uint32 *)INST_DATA(cl, o);
+            *kind = IUtility->GetTagData(FIA_Kind, K_OTHER, ((struct opSet *)msg)->ops_AttrList);
+        }
+        return (uint32)o;
+    case IM_DRAW:
+    case IM_DRAWFRAME:
+        DrawIcon((struct Image *)o, *(uint32 *)INST_DATA(cl, o), (struct impDraw *)msg);
+        return 0;
+    }
+    return IIntuition->IDoSuperMethodA(cl, o, msg);
+}
+
+/* The icons, as high as the font: the tree's rows are its height plus 2. */
+static void MakeIcons(uint16 size)
+{
+    int k;
+
+    if ((iconclass = IIntuition->MakeClass(NULL, "imageclass", NULL, sizeof(uint32), 0)) == NULL)
+        return;
+    iconclass->cl_Dispatcher.h_Entry = (HOOKFUNC)IconDispatch;
+    for (k = 0; k < K_COUNT; k++)
+        icons[k] = (Object *)IIntuition->NewObject(iconclass, NULL, IA_Width, size, IA_Height, size,
+            FIA_Kind, k, TAG_DONE);
+}
+
+static void FreeIcons(void)
+{
+    int k;
+
+    for (k = 0; k < K_COUNT; k++)
+        if (icons[k] != NULL)
+            IIntuition->DisposeObject(icons[k]);
+    if (iconclass != NULL)
+        IIntuition->FreeClass(iconclass);
+}
+
+static Object *IconFor(const char *name, BOOL folder)
+{
+    size_t len = strlen(name);
+
+    if (folder)
+        return icons[K_FOLDER];
+    if (len > 2 && strcmp(name + len - 2, ".c") == 0)
+        return icons[K_C];
+    if (len > 2 && strcmp(name + len - 2, ".h") == 0)
+        return icons[K_H];
+    if ((len > 3 && strcmp(name + len - 3, ".md") == 0) || strcmp(name, "README") == 0)
+        return icons[K_DOC];
+    if (strcmp(name, "makefile") == 0)
+        return icons[K_MAKE];
+    if (len > 4 && strcmp(name + len - 4, ".log") == 0)
+        return icons[K_LOG];
+    return icons[K_OTHER];
+}
 static uint32 lastcode = 0;
 static uint32 shownhookcalls = 0;  /* WMHI_GADGETUP's code, shown in the status */
 
@@ -134,35 +274,73 @@ static struct TreeNode *Root(void)
     return root;
 }
 
-static struct TreeNode *AddEntry(struct TreeNode *parent, BOOL drawer)
+/* What the labels show, as an IDE would: folders bold; a file's state in
+   version control by colour (modified blue, added green), a file with
+   compile errors red and underlined, generated files italic, and the file
+   open in the editor with the screen's highlight pen. */
+enum {F_PLAIN, F_MODIFIED, F_ADDED, F_ERRORS, F_GENERATED, F_OPEN};
+
+static struct TreeNode *AddFile(struct TreeNode *parent, struct TreeNode *after, const char *name,
+    BOOL folder, int state)
+{
+    static const uint32 colors[] = {TNCOLOR_NONE, 0x2040D0, 0x208030, 0xD02020, TNCOLOR_NONE, TNCOLOR_NONE};
+    static const uint32 styles[] = {0, 0, 0, FSF_UNDERLINED, FSF_ITALIC, 0};
+
+    serial++;
+    return TreeInsert(tree, win, parent, after, TRNA_Label, name, TRNA_Drawer, folder,
+        TRNA_UserData, serial,
+        TRNA_Image, IconFor(name, folder),
+        TRNA_Style, folder ? FSF_BOLD : styles[state],
+        TRNA_Color, folder ? TNCOLOR_NONE : colors[state],
+        TRNA_Pen, !folder && state == F_OPEN ? HIGHLIGHTTEXTPEN : -1, TAG_DONE);
+}
+
+/* A new folder or file from the buttons and the context menu. */
+static struct TreeNode *AddEntry(struct TreeNode *parent, BOOL folder)
 {
     char name[64];
 
-    static const uint32 styles[] = {0, FSF_ITALIC, FSF_UNDERLINED, 0, 0, FSF_BOLD | FSF_ITALIC};
-    static const uint32 colors[] = {TNCOLOR_NONE, TNCOLOR_NONE, TNCOLOR_NONE, 0xD02020, TNCOLOR_NONE, 0x2040D0};
-    int k;
-
-    serial++;
-    snprintf(name, sizeof(name), drawer ? "Drawer %d" : "icon%d.info", serial);
-    /* Drawers bold; icons try the other styles and colours in turn. */
-    k = serial % 6;
-    return TreeInsert(tree, win, parent, TREE_SORTED, TRNA_Label, name, TRNA_Drawer, drawer,
-        TRNA_UserData, serial,
-        TRNA_Style, drawer ? FSF_BOLD : styles[k],
-        TRNA_Color, drawer ? TNCOLOR_NONE : colors[k],
-        TRNA_Pen, !drawer && k == 4 ? HIGHLIGHTTEXTPEN : -1, TAG_DONE);
+    snprintf(name, sizeof(name), folder ? "New folder %d" : "newfile%d.c", serial + 1);
+    return AddFile(parent, TREE_SORTED, name, folder, folder ? F_PLAIN : F_ADDED);
 }
 
-/* A drawer opened for the first time: its children. */
+/* A folder opened for the first time: its entries, as if read from disk. */
 static void Expand(struct TreeNode *n)
 {
-    int i;
+    static const struct {const char *folder, *name; BOOL isfolder; int state;} files[] =
+    {
+        {"src", "gui", TRUE, 0}, {"src", "net", TRUE, 0},
+        {"src", "main.c", FALSE, F_OPEN}, {"src", "project.c", FALSE, F_MODIFIED},
+        {"src", "parser.c", FALSE, F_ERRORS}, {"src", "export.c", FALSE, F_ADDED},
+        {"include", "main.h", FALSE, F_PLAIN}, {"include", "project.h", FALSE, F_MODIFIED},
+        {"include", "parser.h", FALSE, F_PLAIN}, {"include", "version.h", FALSE, F_GENERATED},
+        {"SDK (read-only)", "Autodocs", TRUE, 0}, {"SDK (read-only)", "Include", TRUE, 0},
+        {"SDK (read-only)", "README", FALSE, F_PLAIN},
+        {"gui", "window.c", FALSE, F_PLAIN}, {"gui", "menus.c", FALSE, F_MODIFIED},
+        {"gui", "prefs.c", FALSE, F_PLAIN},
+        {"net", "http.c", FALSE, F_PLAIN}, {"net", "socket.c", FALSE, F_ERRORS},
+    };
+    char name[64];
+    unsigned i, found = 0;
 
     IIntuition->SetGadgetAttrs((struct Gadget *)tree, win, NULL, TREEA_Quiet, TRUE, TAG_DONE);
-    for (i = 0; i < 2; i++)
-        AddEntry(n, TRUE);
-    for (i = 0; i < 4; i++)
-        AddEntry(n, FALSE);
+    for (i = 0; i < sizeof(files) / sizeof(files[0]); i++)
+        if (strcmp(files[i].folder, (const char *)n->tn_Label) == 0)
+        {
+            AddFile(n, TREE_SORTED, files[i].name, files[i].isfolder, files[i].state);
+            found++;
+        }
+    if (found == 0)
+    {
+        /* Any other folder: a few modules. */
+        for (i = 0; i < 2; i++)
+        {
+            snprintf(name, sizeof(name), "module%d.c", serial + 1);
+            AddFile(n, TREE_SORTED, name, FALSE, i == 0 ? F_PLAIN : F_MODIFIED);
+            snprintf(name, sizeof(name), "module%d.h", serial);
+            AddFile(n, TREE_SORTED, name, FALSE, F_PLAIN);
+        }
+    }
     IIntuition->SetGadgetAttrs((struct Gadget *)tree, win, NULL, TREEA_Quiet, FALSE, TAG_DONE);
 }
 
@@ -202,6 +380,10 @@ static void Event(const struct TreeEvent *e)
                entries come with them when it is opened. */
             if ((list = Collect(e, &count)) == NULL)
                 return;
+            /* Open a loaded target first: an entry moved into a closed
+               drawer leaves the selection. */
+            if (target != NULL && (target->tn_Flags & TNF_LOADED) && !(target->tn_Flags & TNF_OPEN))
+                TreeSetNode(tree, win, target, TRNA_Open, TRUE, TAG_DONE);
             for (i = 0; i < count; i++)
                 if (target != NULL && !(target->tn_Flags & TNF_LOADED))
                     TreeRemove(tree, win, list[i]);
@@ -238,10 +420,16 @@ static void Event(const struct TreeEvent *e)
     Status("Event %s: %s", what, name);
 }
 
-/* Allow no drop onto a drawer named "Drawer 1" (to try the hook). */
+/* Nothing may be dropped into the read-only SDK folder or below it (to try
+   the hook; it runs on the input task, so it only reads the tree). */
 static uint32 DropFunc(struct Hook *hook, Object *o, struct TreeDropMsg *msg)
 {
-    return msg->tdm_Target == NULL || strcmp(msg->tdm_Target->tn_Label, "Drawer 1") != 0;
+    struct TreeNode *t;
+
+    for (t = msg->tdm_Target; t != NULL; t = t->tn_Parent)
+        if (t->tn_Label != NULL && strcmp((const char *)t->tn_Label, "SDK (read-only)") == 0)
+            return FALSE;
+    return TRUE;
 }
 
 static struct Hook drophook = {{NULL, NULL}, (HOOKFUNC)DropFunc, NULL, NULL};
@@ -284,7 +472,7 @@ static Object *MakeContextMenu(void)
     if ((title = (Object *)IIntuition->NewObject(NULL, "menuclass", MA_Type, T_MENU, MA_Label, "Tree", TAG_DONE)) != NULL)
     {
         IIntuition->SetAttrs(strip, MA_AddChild, title, TAG_DONE);
-        IIntuition->SetAttrs(title, MA_AddChild, MenuItem("New drawer", CTX_NEWDRAWER), TAG_DONE);
+        IIntuition->SetAttrs(title, MA_AddChild, MenuItem("New folder", CTX_NEWDRAWER), TAG_DONE);
         IIntuition->SetAttrs(title, MA_AddChild, MenuItem("Rename", CTX_RENAME), TAG_DONE);
         IIntuition->SetAttrs(title, MA_AddChild, MenuItem("Delete", CTX_DELETE), TAG_DONE);
         IIntuition->SetAttrs(title, MA_AddChild, MenuItem("Select none", CTX_NONE), TAG_DONE);
@@ -334,16 +522,18 @@ static void ContextPick(uint32 id, struct TreeNode *n)
     Status("Context menu on %s%s", name, "");
 }
 
+/* The project: three folders, five files and one long name. */
 static void Fill(void)
 {
-    int i;
-
-    for (i = 0; i < 3; i++)
-        AddEntry(NULL, TRUE);
-    for (i = 0; i < 5; i++)
-        AddEntry(NULL, FALSE);
-    TreeInsert(tree, win, NULL, TREE_LAST, TRNA_Label,
-        "An entry with a long label, to show the horizontal scroller.info", TAG_DONE);
+    AddFile(NULL, TREE_SORTED, "include", TRUE, F_PLAIN);
+    AddFile(NULL, TREE_SORTED, "SDK (read-only)", TRUE, F_PLAIN);
+    AddFile(NULL, TREE_SORTED, "src", TRUE, F_PLAIN);
+    AddFile(NULL, TREE_SORTED, "build.log", FALSE, F_GENERATED);
+    AddFile(NULL, TREE_SORTED, "CHANGES.md", FALSE, F_MODIFIED);
+    AddFile(NULL, TREE_SORTED, "makefile", FALSE, F_OPEN);
+    AddFile(NULL, TREE_SORTED, "README.md", FALSE, F_ADDED);
+    AddFile(NULL, TREE_SORTED, "version.c", FALSE, F_ERRORS);
+    AddFile(NULL, TREE_LAST, "a_source_file_with_a_long_name_to_show_the_horizontal_scroller.c", FALSE, F_PLAIN);
 }
 
 static BOOL HasArg(int argc, char **argv, const char *name)
@@ -410,11 +600,11 @@ int main(int argc, char **argv)
                 CHILD_MinWidth, 220,
                 CHILD_MinHeight, 200,
                 LAYOUT_AddChild, VLayoutObject,
-                    LAYOUT_AddChild, ButtonObject, GA_ID, GID_NEWDRAWER, GA_RelVerify, TRUE, GA_Text, "New drawer", End,
-                    LAYOUT_AddChild, ButtonObject, GA_ID, GID_NEWITEM, GA_RelVerify, TRUE, GA_Text, "New icon", End,
+                    LAYOUT_AddChild, ButtonObject, GA_ID, GID_NEWDRAWER, GA_RelVerify, TRUE, GA_Text, "New folder", End,
+                    LAYOUT_AddChild, ButtonObject, GA_ID, GID_NEWITEM, GA_RelVerify, TRUE, GA_Text, "New file", End,
                     LAYOUT_AddChild, ButtonObject, GA_ID, GID_RENAME, GA_RelVerify, TRUE, GA_Text, "Rename", End,
                     LAYOUT_AddChild, ButtonObject, GA_ID, GID_REMOVE, GA_RelVerify, TRUE, GA_Text, "Remove", End,
-                    LAYOUT_AddChild, ButtonObject, GA_ID, GID_FILL, GA_RelVerify, TRUE, GA_Text, "Add 200", End,
+                    LAYOUT_AddChild, ButtonObject, GA_ID, GID_FILL, GA_RelVerify, TRUE, GA_Text, "Add 200 files", End,
                     LAYOUT_AddChild, ButtonObject, GA_ID, GID_CLEAR, GA_RelVerify, TRUE, GA_Text, "Clear", End,
                 End,
                 CHILD_WeightedWidth, 0,
@@ -438,6 +628,7 @@ int main(int argc, char **argv)
             IIntuition->CloseScreen(scr);
         return 20;
     }
+    MakeIcons(win->WScreen->RastPort.Font->tf_YSize);
     Fill();
     snprintf(text, sizeof(text), "Screen depth %lu. Right-click for the context menu",
         (unsigned long)IGraphics->GetBitMapAttr(win->WScreen->RastPort.BitMap, BMA_DEPTH));
@@ -490,7 +681,7 @@ int main(int argc, char **argv)
 
                         if (parent != NULL && !(parent->tn_Flags & TNF_LOADED))
                         {
-                            Status("Open the drawer first%s%s", "", "");
+                            Status("Open the folder first%s%s", "", "");
                             break;
                         }
 
@@ -510,7 +701,12 @@ int main(int argc, char **argv)
 
                         IIntuition->SetGadgetAttrs((struct Gadget *)tree, win, NULL, TREEA_Quiet, TRUE, TAG_DONE);
                         for (i = 0; i < 200; i++)
-                            AddEntry(NULL, i % 10 == 0);
+                        {
+                            char name[32];
+
+                            snprintf(name, sizeof(name), "generated%03d.c", serial + 1);
+                            AddFile(NULL, TREE_SORTED, name, FALSE, F_GENERATED);
+                        }
                         IIntuition->SetGadgetAttrs((struct Gadget *)tree, win, NULL, TREEA_Quiet, FALSE, TAG_DONE);
                     }
                     break;
@@ -559,6 +755,7 @@ int main(int argc, char **argv)
        keeps it past WM_CLOSE or iconify gives the palette pens back first. */
     TreeFreePens(tree, win);
     IIntuition->DisposeObject(wobj);
+    FreeIcons();                       /* after the tree that drew them */
     if (ctxmenu != NULL)
         IIntuition->DisposeObject(ctxmenu);
     FreeProjectExplorerClass();

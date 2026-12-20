@@ -22,8 +22,11 @@
 #define PROJECTEXPLORER_H
 
 /* ProjectExplorer: a private BOOPSI gadget class (subclass of gadgetclass)
-   showing a tree of entries, made for iconed's project explorer. You add
-   projectexplorer.c and projectexplorer.h to your program (C or C++).
+   showing a tree of entries for the project view of any program (an
+   editor, an IDE, a file tool); first written for iconed's project
+   explorer. Entries are only labels with your own data: they need not be
+   files. You add projectexplorer.c and projectexplorer.h to your program
+   (C or C++).
 
    Making it
      The class uses IExec, IGraphics, IIntuition, IUtility, IDiskfont and
@@ -230,8 +233,8 @@ struct TreeNode
 #define TREEA_Event       (TREEA_Dummy + 3)  /* ..GN TREEV_ */
 #define TREEA_EventNode   (TREEA_Dummy + 4)  /* ..GN struct TreeNode * */
 #define TREEA_DropTarget  (TREEA_Dummy + 5)  /* ..G  struct TreeNode *, NULL: root */
-#define TREEA_DropHook    (TREEA_Dummy + 6)  /* IS.  struct Hook * */
-#define TREEA_DragDrop    (TREEA_Dummy + 7)  /* IS.  BOOL, default TRUE */
+#define TREEA_DropHook    (TREEA_Dummy + 6)  /* ISG  struct Hook * */
+#define TREEA_DragDrop    (TREEA_Dummy + 7)  /* ISG  BOOL, default TRUE */
 #define TREEA_Root        (TREEA_Dummy + 8)  /* ..G  struct TreeNode * */
 #define TREEA_MinRows     (TREEA_Dummy + 9)  /* I..  rows in the minimum size, default 3 */
 #define TREEA_MinChars    (TREEA_Dummy + 10) /* I..  characters across, default 10 */

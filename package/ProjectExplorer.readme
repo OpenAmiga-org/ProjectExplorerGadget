@@ -18,9 +18,11 @@ hend:
 # ProjectExplorer 1.0 - a tree gadget for a project explorer
 
 ProjectExplorer is a BOOPSI gadget class that shows a tree of entries,
-drawers and files, like the project view of an IDE: drawers open and
-close, their entries are asked for when a drawer is first opened, and
-entries can be selected, renamed, removed and dragged onto drawers.
+drawers and files, like the project view of a software IDE: drawers open
+and close, their entries are asked for when a drawer is first opened,
+and entries can be selected, renamed, removed and dragged onto drawers.
+It is generic: any program with a project view can use it, and the
+entries need not be files.
 
 This is a developer release. ProjectExplorer is not a library: you add
 `projectexplorer.c` to your program's build and include
@@ -56,10 +58,13 @@ The source code, test versions and bug reports are at
 - `ProjectExplorer/Include/projectexplorer.h`: the attributes, methods
   and helper functions
 - `ProjectExplorer/Source/projectexplorer.c`: the class
-- `ProjectExplorer/Demo/projectexplorerdemo`: a ready-built example: a
-  tree whose drawers fill in when opened, buttons to add, rename and
-  remove entries, a context menu (`projectexplorerdemo SINGLE` for single
-  selection, `PALETTE` for an 8-bit screen)
+- `ProjectExplorer/Demo/projectexplorerdemo`: a ready-built example: the
+  project tree of a software IDE for a made-up C project (folders fill in
+  when opened, file-type icons from a small image class of its own,
+  version-control states as label colours), with buttons to
+  add, rename and remove entries and a context menu; nothing on disk is
+  touched (`projectexplorerdemo SINGLE` for single selection, `PALETTE`
+  for an 8-bit screen)
 - `ProjectExplorer/Demo/projectexplorerdemo.c`, `Demo/makefile`: its
   source; `make` in `Demo/` builds it
 

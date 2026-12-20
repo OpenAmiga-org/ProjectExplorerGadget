@@ -6,8 +6,10 @@ first opened, and entries can be selected (one or many), renamed,
 removed and dragged onto drawers. You add it to your program as source.
 ProjectExplorerGadget is an [OpenAmiga.org project](http://openamiga.org/?function=gitproject&name=ProjectExplorerGadget).
 
-It was written for the project explorer of iconed and works in any
-ReAction program, in C or C++:
+It is generic: any program with a project view (an editor, an IDE, a
+file tool) can use it, and the entries need not even be files, as each is
+a label with your own data. It was first written for the project explorer
+of iconed. It works in any ReAction program, in C or C++:
 
     Class *cl = InitProjectExplorerClass();
     Object *tree = NewObject(cl, NULL, GA_ID, GID_TREE, GA_RelVerify, TRUE,
@@ -23,9 +25,9 @@ Download: not on OS4Depot yet.
 ## Layout
 
 - `src/`            the class (`projectexplorer.c`, `projectexplorer.h`),
-                    the demo (`projectexplorerdemo.c`: a tree whose drawers
-                    fill in when opened, with buttons and a context menu)
-                    and its `makefile`
+                    the demo (`projectexplorerdemo.c`: the project tree of
+                    a software IDE for a made-up C project, with file-type
+                    icons, buttons and a context menu) and its `makefile`
 - `documentation/`  `projectexplorer.doc`: the Autodoc
 - `package/`        the release readme (`ProjectExplorer.readme`:
                     description, how to use the class, version history)

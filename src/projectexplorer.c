@@ -149,6 +149,32 @@ static void *Alloc(uint32 size)
     return IExec->AllocVecTags(size, AVT_Type, MEMF_PRIVATE, AVT_ClearWithValue, 0, TAG_DONE);
 }
 
+/* Small helpers instead of the C library, and of utility.library calls
+   newer than AmigaOS 4.1 has (Strlen 53.4, ClearMem 51). */
+static uint32 StrLen(CONST_STRPTR s)
+{
+    uint32 n = 0;
+
+    while (s[n] != '\0')
+        n++;
+    return n;
+}
+
+static BOOL StrEqual(CONST_STRPTR a, CONST_STRPTR b)
+{
+    while (*a != '\0' && *a == *b)
+        a++, b++;
+    return *a == *b;
+}
+
+static void ZeroMem(APTR p, uint32 size)
+{
+    volatile uint8 *b = (volatile uint8 *)p;   /* not turned into memset() */
+
+    while (size-- > 0)
+        *b++ = 0;
+}
+
 static STRPTR CopyString(CONST_STRPTR s)
 {
     STRPTR c;
@@ -156,10 +182,9 @@ static STRPTR CopyString(CONST_STRPTR s)
 
     if (s == NULL)
         s = "";
-    len = IUtility->Strlen(s) + 1;
-
+    len = StrLen(s) + 1;
     if ((c = (STRPTR)Alloc(len)) != NULL)
-        IUtility->Strlcpy(c, s, len);
+        IExec->CopyMem(s, c, len);
     return c;
 }
 
@@ -315,7 +340,7 @@ static void Measure(struct TreeData *d, struct TreeNode *n)
         return;
     }
     /* With the style: bold and italic are wider. */
-    len = IUtility->Strlen(n->tn_Label);
+    len = StrLen(n->tn_Label);
     IGraphics->SetSoftStyle(&d->measure, n->tn_Style, IGraphics->AskSoftStyle(&d->measure));
     IGraphics->TextExtent(&d->measure, n->tn_Label, len, &te);
     IGraphics->SetSoftStyle(&d->measure, 0, IGraphics->AskSoftStyle(&d->measure));
@@ -509,7 +534,7 @@ static int16 ScrollerSize(struct TreeData *d, Object *s, struct GadgetInfo *gi, 
     struct gpDomain m;
     int32 v;
 
-    IUtility->ClearMem(&m, sizeof(m));
+    ZeroMem(&m, sizeof(m));
     m.MethodID = GM_DOMAIN;
     m.gpd_GInfo = gi;
     m.gpd_RPort = &d->measure;
@@ -523,7 +548,7 @@ static BOOL OnInputTask(void)
 {
     struct Task *t = IExec->FindTask(NULL);
 
-    return t->tc_Node.ln_Name != NULL && IUtility->Stricmp(t->tc_Node.ln_Name, "input.device") == 0;
+    return t->tc_Node.ln_Name != NULL && StrEqual(t->tc_Node.ln_Name, "input.device");
 }
 
 /* Everything from the gadget's box. alloc: not on input.device. */
@@ -649,7 +674,7 @@ static void DrawEntry(struct TreeData *d, struct RastPort *rp, struct TreeNode *
                 oy + (d->rowh - n->tn_ImageHeight) / 2, sel ? IDS_SELECTED : IDS_NORMAL, d->dri);
         x += n->tn_ImageWidth + IMAGE_GAP;
     }
-    if (x < clipl || x > clipr || (len = IUtility->Strlen(n->tn_Label)) == 0)
+    if (x < clipl || x > clipr || (len = StrLen(n->tn_Label)) == 0)
         return;
     room = clipr - x + 1;
     /* The label's own colour and style; the selection keeps its text pen
@@ -1929,7 +1954,7 @@ static Object *New(Class *cl, Object *o, struct opSet *msg)
     if ((o = (Object *)IIntuition->IDoSuperMethodA(cl, o, (Msg)msg)) == NULL)
         return NULL;
     d = (struct TreeData *)INST_DATA(cl, o);
-    IUtility->ClearMem(d, sizeof(*d));
+    ZeroMem(d, sizeof(*d));
     d->root.tn_Depth = -1;
     d->root.tn_Flags = TNF_DRAWER | TNF_OPEN | TNF_LOADED;
     d->dragdrop = TRUE;

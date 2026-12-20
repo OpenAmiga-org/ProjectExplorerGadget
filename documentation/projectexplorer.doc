@@ -3,12 +3,13 @@ TABLE OF CONTENTS
 projectexplorer/--datasheet--
 projectexplorer/FreeProjectExplorerClass
 projectexplorer/InitProjectExplorerClass
-projectexplorer/TreeNextSelected
 projectexplorer/TREEM_GETEVENT
 projectexplorer/TREEM_INSERT
 projectexplorer/TREEM_KEY
 projectexplorer/TREEM_NODEAT
 projectexplorer/TREEM_SELECT
+projectexplorer/TreeNextDropped
+projectexplorer/TreeNextSelected
 projectexplorer/--datasheet--                   projectexplorer/--datasheet--
 
     NAME
@@ -148,10 +149,10 @@ projectexplorer/--datasheet--                   projectexplorer/--datasheet--
 	TREEA_DropTarget (struct TreeNode *) (..G, N for the first two)
 	    The latest event. Use TreeGetEvent() for all of them.
 
-	TREEA_DropHook (struct Hook *) (IS.)
+	TREEA_DropHook (struct Hook *) (ISG)
 	    Decides which drops are allowed (see DRAG AND DROP).
 
-	TREEA_DragDrop (BOOL) (IS.)
+	TREEA_DragDrop (BOOL) (ISG)
 	    Drag and drop on or off. Default TRUE.
 
 	TREEA_Root (struct TreeNode *) (..G)
@@ -229,26 +230,6 @@ projectexplorer/InitProjectExplorerClass     projectexplorer/InitProjectExplorer
 
     SEE ALSO
 	FreeProjectExplorerClass()
-
-projectexplorer/TreeNextSelected                     projectexplorer/TreeNextSelected
-
-    NAME
-	TreeNextSelected -- walk the selection.
-
-    SYNOPSIS
-	struct TreeNode *TreeNextSelected(Object *tree, struct TreeNode *prev);
-
-    FUNCTION
-	The selected node after prev in display order (children after their
-	drawer), or the first one when prev is NULL. Collect the nodes
-	before changing the tree: a removed or moved node breaks the walk.
-	TreeNextNode(node) walks every node the same way.
-
-    RESULT
-	The node, or NULL after the last.
-
-    SEE ALSO
-	TreeNextDropped(), TREEA_NumSelected
 
 projectexplorer/TREEM_GETEVENT                       projectexplorer/TREEM_GETEVENT
 
@@ -352,3 +333,52 @@ projectexplorer/TREEM_SELECT                           projectexplorer/TREEM_SEL
 	For a context menu: when the node under the pointer is not
 	selected, select just it with TREESEL_ONLY when the menu pick
 	arrives, then act on the selection.
+
+projectexplorer/TreeNextDropped                       projectexplorer/TreeNextDropped
+
+    NAME
+	TreeNextDropped -- walk the entries a drop moves.
+
+    SYNOPSIS
+	struct TreeNode *TreeNextDropped(Object *tree,
+	    const struct TreeEvent *event, struct TreeNode *prev);
+	struct TreeNode *TreeNextDraggedIn(struct TreeNode *root,
+	    uint32 dragid, struct TreeNode *prev);
+
+    FUNCTION
+	For a TREEV_DROP event: the entry after prev that the drop moves,
+	or the first one when prev is NULL. Without a dragged selection
+	(te_DragId 0) that is te_Node alone; with one, the dragged entries
+	in display order, without those inside a dragged drawer (they go
+	with it). Take them when the event arrives and collect them before
+	moving any: a later drag marks its entries anew.
+
+	TreeNextDraggedIn() does the same from the root (TREEA_Root) and a
+	drag id; a drop hook uses it with tdm_Root and tdm_DragId, as it may
+	call no method of the tree.
+
+    RESULT
+	The entry, or NULL after the last.
+
+    SEE ALSO
+	TreeNextSelected(), TREEA_DropHook
+
+projectexplorer/TreeNextSelected                     projectexplorer/TreeNextSelected
+
+    NAME
+	TreeNextSelected -- walk the selection.
+
+    SYNOPSIS
+	struct TreeNode *TreeNextSelected(Object *tree, struct TreeNode *prev);
+
+    FUNCTION
+	The selected node after prev in display order (children after their
+	drawer), or the first one when prev is NULL. Collect the nodes
+	before changing the tree: a removed or moved node breaks the walk.
+	TreeNextNode(node) walks every node the same way.
+
+    RESULT
+	The node, or NULL after the last.
+
+    SEE ALSO
+	TreeNextDropped(), TREEA_NumSelected
