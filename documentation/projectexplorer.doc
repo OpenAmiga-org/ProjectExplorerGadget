@@ -285,7 +285,9 @@ projectexplorer/TREEM_KEY                                 projectexplorer/TREEM_
     FUNCTION
 	Pass the raw key code of WMHI_RAWKEY and WINDOW_Qualifier. Cursor
 	up and down move the selection (Alt: a page; Shift: a page with
-	single selection, else it extends the selection), cursor left
+	single selection, else it extends the selection), Page Up and Page
+	Down move a page, Home and End go to the first and last row (Shift
+	extends the selection as with the cursor keys), cursor left
 	closes the drawer or goes to the parent, cursor right opens it or
 	goes to the first child, Return and Enter give TREEV_ACTIVATE, and
 	Space adds or takes out the current node (multiple selection).

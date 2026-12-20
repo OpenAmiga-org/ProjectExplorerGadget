@@ -71,7 +71,9 @@
      TREEM_KEY     a raw key and qualifier from the application's
                    WMHI_RAWKEY (WINDOW_Qualifier): cursor up/down move the
                    selection (Alt: a page; Shift: a page without
-                   multi-select, else it extends the selection), left
+                   multi-select, else it extends the selection), Page
+                   Up/Down a page, Home/End to the first/last row (Shift
+                   extends as with the cursor keys), left
                    closes or goes to the parent, right opens or goes to the
                    first child, Return/Enter is TREEV_ACTIVATE, Space (multi-
                    select) adds or takes out the current node. Returns the

@@ -61,6 +61,10 @@
 #define RAW_ENTER  0x43
 #define RAW_ESC    0x45
 #define RAW_SPACE  0x40
+#define RAW_PGUP   0x48
+#define RAW_PGDN   0x49
+#define RAW_HOME   0x70
+#define RAW_END    0x71
 
 #define DRAG_START 4     /* pixels the pointer moves before a drag starts */
 #define IMAGE_GAP  4     /* between an image and the label */
@@ -1734,12 +1738,22 @@ static uint32 Key(struct TreeData *d, struct tpKey *msg)
         break;
     case RAW_UP:
     case RAW_DOWN:
+    case RAW_PGUP:
+    case RAW_PGDN:
+    case RAW_HOME:
+    case RAW_END:
         if (d->nrows == 0)
             break;
-        if (r < 0)
-            r = msg->tpk_Code == RAW_UP ? d->nrows - 1 : 0;
+        if (msg->tpk_Code == RAW_PGUP || msg->tpk_Code == RAW_PGDN)
+            page = d->visrows > 1 ? d->visrows - 1 : 1;
+        if (msg->tpk_Code == RAW_HOME)
+            r = 0;
+        else if (msg->tpk_Code == RAW_END)
+            r = d->nrows - 1;
+        else if (r < 0)
+            r = (msg->tpk_Code == RAW_UP || msg->tpk_Code == RAW_PGUP) ? d->nrows - 1 : 0;
         else
-            r += msg->tpk_Code == RAW_UP ? -page : page;
+            r += (msg->tpk_Code == RAW_UP || msg->tpk_Code == RAW_PGUP) ? -page : page;
         if (r < 0)
             r = 0;
         if (r >= d->nrows)
