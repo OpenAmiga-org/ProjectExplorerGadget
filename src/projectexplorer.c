@@ -34,6 +34,7 @@
 #include <intuition/classusr.h>
 #include <intuition/gadgetclass.h>
 #include <intuition/imageclass.h>
+#include <intuition/pointerclass.h>
 #include <intuition/screens.h>
 #include <devices/inputevent.h>
 #include <gadgets/scroller.h>
@@ -137,6 +138,8 @@ struct TreeData
     uint32 dragid, nextdragid;  /* the dragged selection's tn_DragId */
     uint32 dropdragid;          /* that of the drop being reported */
     BOOL dragout;               /* TREEA_DragOut */
+    BOOL dragpointer;           /* TREEA_DragPointer */
+    struct Window *ptrwin;      /* the window given the drag pointer, until the drag ends */
     int32 dropx, dropy;         /* TREEA_DropX/Y: where the last TREEV_DROPOUT was */
     BOOL candset;               /* the last drop candidate, so that a drop */
     uint32 candwhere;           /* is checked only when the pointer */
@@ -1150,11 +1153,18 @@ static void UpdateDrop(Object *o, struct TreeData *d, struct GadgetInfo *gi, int
     Redraw(d, gi, DRAW_LIST);
 }
 
-static void StartDrag(struct TreeData *d)
+static void StartDrag(struct TreeData *d, struct GadgetInfo *gi)
 {
     struct TreeNode *n;
 
     d->dragging = TRUE;
+    /* The drag-and-drop pointer while it lasts (Intuition runs this on
+       its input handler, where this call is done at once). */
+    if (d->dragpointer && gi != NULL && gi->gi_Window != NULL)
+    {
+        d->ptrwin = gi->gi_Window;
+        IIntuition->SetWindowPointer(d->ptrwin, WA_PointerType, POINTERTYPE_DRAGANDDROP, TAG_DONE);
+    }
     if (d->multi && (d->press->tn_Flags & TNF_SELECTED))
     {
         /* The whole selection goes: marked with a new id. */
@@ -1170,6 +1180,13 @@ static void StartDrag(struct TreeData *d)
 static void EndDrag(struct TreeData *d, struct GadgetInfo *gi)
 {
     BOOL shown = d->dragging && d->dropvalid;
+
+    if (d->ptrwin != NULL)
+    {
+        /* Back to the window's default pointer. */
+        IIntuition->SetWindowPointer(d->ptrwin, TAG_DONE);
+        d->ptrwin = NULL;
+    }
 
     d->state = STATE_IDLE;
     d->dragging = FALSE;
@@ -1347,7 +1364,7 @@ static uint32 HandleInput(Class *cl, Object *o, struct gpInput *msg)
         if (!d->dragging && (d->dragdrop || d->dragout) && ie->ie_Code != MENUDOWN &&
             (x - d->pressx > DRAG_START || d->pressx - x > DRAG_START ||
              y - d->pressy > DRAG_START || d->pressy - y > DRAG_START))
-            StartDrag(d);
+            StartDrag(d, msg->gpi_GInfo);
         /* Where the pointer is now, also on the release: a fast drag may
            bring no move event between it and the last one. */
         if (d->dragging && ie->ie_Code != MENUDOWN)
@@ -1921,6 +1938,9 @@ static uint32 SetAttrs(Class *cl, Object *o, struct opSet *msg)
         case TREEA_DragOut:
             d->dragout = tag->ti_Data != 0;
             break;
+        case TREEA_DragPointer:
+            d->dragpointer = tag->ti_Data != 0;
+            break;
         case TREEA_Quiet:
             d->quiet = tag->ti_Data != 0;
             break;
@@ -1957,6 +1977,7 @@ static uint32 GetAttr(Class *cl, Object *o, struct opGet *msg)
     case TREEA_DropHook: *store = (uint32)d->drophook; return 1;
     case TREEA_DragDrop: *store = d->dragdrop; return 1;
     case TREEA_DragOut: *store = d->dragout; return 1;
+    case TREEA_DragPointer: *store = d->dragpointer; return 1;
     case TREEA_DropX: *store = (uint32)d->dropx; return 1;
     case TREEA_DropY: *store = (uint32)d->dropy; return 1;
     case TREEA_Root: *store = (uint32)&d->root; return 1;
@@ -2004,6 +2025,7 @@ static Object *New(Class *cl, Object *o, struct opSet *msg)
     d->root.tn_Depth = -1;
     d->root.tn_Flags = TNF_DRAWER | TNF_OPEN | TNF_LOADED;
     d->dragdrop = TRUE;
+    d->dragpointer = TRUE;
     d->minrows = 3;
     d->minchars = 10;
     d->rowh = 10;

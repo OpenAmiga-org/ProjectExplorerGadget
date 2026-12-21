@@ -111,6 +111,13 @@ projectexplorer/--datasheet--                   projectexplorer/--datasheet--
 	TREEA_DragDrop FALSE with TREEA_DragOut TRUE: entries can only be
 	dragged out, not moved inside the tree.
 
+	While a drag lasts the window has the drag-and-drop pointer
+	(POINTERTYPE_DRAGANDDROP). When the drag ends, however it ends, the
+	window gets its default pointer back (SetWindowPointer() without
+	tags). A window with a pointer of its own (WA_Pointer,
+	WA_PointerType, WA_BusyPointer) sets it again after the drag, or
+	turns this off with TREEA_DragPointer FALSE.
+
 	TREEA_DropHook can refuse more. It is called on Intuition's input
 	task with the tree as object and a struct TreeDropMsg (tdm_Source,
 	tdm_Target, tdm_DragId, tdm_Root) as message, and returns TRUE to
@@ -171,6 +178,9 @@ projectexplorer/--datasheet--                   projectexplorer/--datasheet--
 	TREEA_DragOut (BOOL) (ISG)
 	    Entries can be dragged out of the gadget: a release outside it
 	    gives TREEV_DROPOUT. Default FALSE.
+
+	TREEA_DragPointer (BOOL) (ISG)
+	    The drag-and-drop pointer while a drag lasts. Default TRUE.
 
 	TREEA_DropX, TREEA_DropY (int32) (..G)
 	    Where the latest TREEV_DROPOUT was released, in window

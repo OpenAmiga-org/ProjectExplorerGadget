@@ -159,6 +159,12 @@
      gives TREEV_DROPOUT (te_DragId and TreeNextDropped() as for a
      TREEV_DROP; the drop hook is not asked). TREEA_DragDrop FALSE with
      TREEA_DragOut TRUE: entries can only be dragged out.
+     While a drag lasts the window has the drag-and-drop pointer
+     (POINTERTYPE_DRAGANDDROP); when it ends, however it ends, the window
+     gets its default pointer back (SetWindowPointer() without tags). A
+     window with a pointer of its own (WA_Pointer, WA_PointerType,
+     WA_BusyPointer) sets it again after the drag, or turns this off with
+     TREEA_DragPointer FALSE.
      TREEA_DropHook can
      refuse more: it is called with the tree as object and a struct
      TreeDropMsg as message, on Intuition's input task (same rules as
@@ -265,6 +271,7 @@ struct TreeNode
 #define TREEA_DragOut     (TREEA_Dummy + 14) /* ISG  BOOL, default FALSE: TREEV_DROPOUT */
 #define TREEA_DropX       (TREEA_Dummy + 15) /* ..G  int32: window x of the last TREEV_DROPOUT */
 #define TREEA_DropY       (TREEA_Dummy + 16) /* ..G  int32: window y of the last TREEV_DROPOUT */
+#define TREEA_DragPointer (TREEA_Dummy + 17) /* ISG  BOOL, default TRUE: drag-and-drop pointer */
 
 /* Node tags (TREEM_INSERT, TREEM_SETNODE) */
 #define TRNA_Label    (TREEA_Dummy + 101)  /* CONST_STRPTR, copied */
